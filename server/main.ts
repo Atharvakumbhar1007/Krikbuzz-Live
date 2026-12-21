@@ -8,6 +8,7 @@ import { ConfigError, loadConfig, loadEnvFileIfPresent } from './config.js';
 import { checkDatabaseReady, createPool } from './db/pool.js';
 import { createMatchScheduler } from './matches/scheduler.js';
 import { createMatchService } from './matches/service.js';
+import { createRealtimeHub } from './realtime/hub.js';
 
 function resolveClientDistDir(): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -51,15 +52,41 @@ async function main(): Promise<void> {
     windowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
   });
 
+  const realtimeHubRef: { current?: ReturnType<typeof createRealtimeHub> } = {};
+
   const matchService = pool
     ? createMatchService({
         pool,
+        onCommitted: (ball) => {
+          // Non-blocking enqueue returns immediately; never waits on sends or replay.
+          realtimeHubRef.current?.enqueueCommittedBall(ball);
+        },
         onPostCommitError: (error) => {
           const name = error instanceof Error ? error.name : 'UnknownError';
           process.stderr.write(`Post-commit delivery callback failed (${name})\n`);
         },
       })
     : undefined;
+
+  const realtimeHub = matchService
+    ? createRealtimeHub({
+        matchService,
+        allowedOrigins: config.WS_ALLOWED_ORIGINS,
+        isProduction: config.NODE_ENV === 'production',
+        maxBufferedBytes: config.WS_MAX_BUFFERED_BYTES,
+        maxQueueLength: config.WS_MAX_QUEUE_LENGTH,
+        heartbeatIntervalMs: config.WS_HEARTBEAT_INTERVAL_MS,
+        repairIntervalMs: config.WS_REPAIR_INTERVAL_MS,
+        maxPayloadBytes: config.WS_MAX_PAYLOAD_BYTES,
+        onError: (error) => {
+          const name = error instanceof Error ? error.name : 'UnknownError';
+          process.stderr.write(`Realtime hub error (${name})\n`);
+        },
+      })
+    : undefined;
+  if (realtimeHub) {
+    realtimeHubRef.current = realtimeHub;
+  }
 
   const matchScheduler = matchService
     ? createMatchScheduler({
@@ -85,12 +112,16 @@ async function main(): Promise<void> {
     authRateLimiters,
     ...(matchService ? { matchService } : {}),
     ...(matchScheduler ? { matchScheduler } : {}),
+    ...(realtimeHub ? { realtimeHub } : {}),
     checkReady: pool
       ? async () => checkDatabaseReady(pool, config.READY_TIMEOUT_MS)
       : async () => false,
     onClose: async () => {
       if (matchScheduler) {
         await matchScheduler.stop();
+      }
+      if (realtimeHub) {
+        await realtimeHub.close();
       }
       if (pool) {
         await pool.end();
@@ -132,14 +163,14 @@ async function main(): Promise<void> {
     port: config.PORT,
   });
 
-  if (pool && matchScheduler) {
-    const dbReady = await checkDatabaseReady(pool, config.READY_TIMEOUT_MS);
-    if (dbReady) {
-      matchScheduler.start();
-      app.log.info('Match simulator scheduler started');
-    } else {
-      app.log.warn('Database not ready at startup; simulator scheduler not started automatically');
-    }
+  if (realtimeHub) {
+    realtimeHub.start();
+  }
+
+  if (matchScheduler) {
+    // The scheduler retries failed ticks with bounded backoff, including at startup.
+    matchScheduler.start();
+    app.log.info('Match simulator scheduler started');
   }
 }
 

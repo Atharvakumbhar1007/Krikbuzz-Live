@@ -209,4 +209,26 @@ Schema and module additions (preserving `migrations/001_foundation.sql` and `mig
 - `scripts/smoke.mjs`: extended to verify `/api/matches`, `/api/matches/demo/balls?since=0`, invalid cursor `400`, unknown match `404`, and unauthenticated `POST /api/matches/demo/simulate` `401`.
 - `scripts/review-zip.mjs`: updated explicit allowlist (64 files) and output archive name `Krikbuzz-Live-Phase-03-Review.zip`.
 - Status: **locally verified** (awaiting review). Real zero-viewer 2.5s cadence measured (`14` balls, `0` gaps/duplicates, steady-state intervals `2446..2513ms`, max `2513ms`), restart continuity verified across `5051ms` downtime, live RBAC `401/403/200` verified. Does not certify Phase 04 WebSocket latency.
+- Startup recovery correction (21 Dec 2026): independent review found `server/main.ts` gated `matchScheduler.start()` on a one-time DB probe, leaving `lastSeq=0` if PostgreSQL started after the server. Applied `phase-03-startup.patch` (`matchScheduler.start()` runs unconditionally once after `app.listen`) and added `tests/integration/startupRecovery.test.ts` (toggleable local TCP proxy).
+
+## 14. Phase 04 implementation notes (21 December 2026)
+
+Added dependencies:
+
+- `ws` `8.23.4` (runtime raw WebSocket server, `perMessageDeflate: false`) and `@types/ws` `8.18.2` (devDependency).
+
+New and modified modules (preserving `migrations/001_foundation.sql`, `002_sessions.sql`, and `003_match_engine.sql` untouched):
+
+- `server/realtime/protocol.ts`: upgrade query validation (`matchId`, optional `since` defaulting to `0`, rejecting invalid/repeated/negative/fractional/unsafe cursors and query tokens), pathname extraction, origin allowlist (`WS_ALLOWED_ORIGINS`, same-host dev/prod checks, permitting originless test clients), and HTTP rejection helper.
+- `server/realtime/hub.ts`: `createRealtimeHub` attached directly to Fastify's HTTP server via `server/app.ts` (preserving non-upgrade HTTP JSON `404` on `/ws`). Implements:
+  - Non-blocking `enqueueCommittedBall(ball)` returning immediately (never awaiting sends, replay, or slow clients), serializing each committed ball once (`JSON.stringify` with identical `createScoreDto` key order on live and REST paths).
+  - Bounded `dispatchQueue`, ordered `lastDispatchedSeqByMatch` tracking, immediate SQL gap repair on out-of-order enqueue, and periodic `runRepairCheckOnce()` head comparison to recover missed post-commit callbacks.
+  - Replay barrier registering each socket as `catching_up` before reading head `H`, paging `since < seq <= H` via brief pool queries, buffering live events, discarding duplicates `<= H`, repairing gaps, and draining synchronously to `live` with zero `await` between final drain and mode change.
+  - Slow-consumer isolation (`1013` close when output `bufferedAmount + byteLength > maxBufferedBytes` or buffer hits `maxQueueLength`), unsolicited write rejection (`1008`), ping/pong heartbeat termination, and graceful shutdown (`1001`).
+- `server/matches/service.ts`: added `getHeadSeq(matchId)`; refactored `openBallsStream` to acquire brief `pool.query` calls for the fixed head `H` and each immutable keyset page (never holding a DB client across slow HTTP/WS drains); rebuilt `score` in `toBallEventDto` in canonical `createScoreDto` key order so live WS and REST/JSONB payloads match byte-for-byte.
+- `server/matches/routes.ts`: exported `writeWithBackpressure` and explicitly removed losing `'drain'`/`'close'` listeners after each backpressure wait.
+- `server/config.ts` and `.env.example`: optional validated `WS_ALLOWED_ORIGINS`, `WS_MAX_BUFFERED_BYTES`, `WS_MAX_QUEUE_LENGTH`, `WS_HEARTBEAT_INTERVAL_MS`, `WS_REPAIR_INTERVAL_MS`, `WS_MAX_PAYLOAD_BYTES`.
+- `client/src/features/match/`: `matchStore.ts` (pure state machine, factual delivery descriptions, current over strip retaining extras, stale snapshot rejection, coalesced caught-up announcements), `useMatchFeed.ts` (StrictMode-safe WS + REST bootstrap/display window `max(0, lastSeq - 36)`, snapshot refresh on live deliveries for active crease/innings/cycle transitions, gap recovery, bounded exponential backoff + jitter, `online`/`offline` listeners, 10s stale timer), `MatchCentre.tsx`, and `MatchCentre.module.css` (dark stadium mobile-first theme, sticky scoreboard, `Simulated live` label, reduced motion, polite screen-reader announcements).
+- `client/src/App.tsx` and `App.module.css`: `MatchCentre` as default view with `Live Match`, `Account`, and `Diagnostics` tabs kept mounted (`hidden`) so tab switches never drop the WebSocket or in-memory auth session.
+- Tests & tooling: `tests/unit/realtimeAndStore.test.ts` (6 tests), `tests/integration/realtime.test.ts` (4 real PG tests incl. small-pool concurrency), `scripts/ws-load-probe.mjs` (`npm run test:ws-load`), updated `scripts/smoke.mjs` (non-upgrade `GET /ws` JSON `404` + real WS upgrade check), updated `.github/workflows/ci.yml` (`build` before `test:integration`), and updated `scripts/review-zip.mjs` (76-file allowlist, `Krikbuzz-Live-Phase-04-Review.zip`).
 

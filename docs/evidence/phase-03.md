@@ -90,3 +90,17 @@ Every simulator tick checks out one `pg.PoolClient`, starts a transaction (`BEGI
 - **Unrelated container port occupancy:** `jobmarketiq-frontend` occupies `3000`/`5173` on this machine; live `npm start` probe used `PORT=3100`.
 - **Single-instance scheduler:** Leader fencing across multiple writer instances is deferred (optional G1 architecture in `PROJECT_CONTEXT.md`).
 - **Storage growth:** At `2.5s`/ball (`34,560` balls/day), monitor PostgreSQL disk usage before long unattended runs.
+
+## Phase 03 startup recovery fix (21 Dec 2026)
+
+### Independent review finding (recorded separately from local runs)
+
+- Original Phase 03 archive passed independent review for `30` unit/contract tests, `16` real PostgreSQL tests, typecheck, lint, build, smoke, three migrations plus rerun, `13` deliveries (max steady-state gap `2.519s`), restart continuity to `seq 15`, and REST `since=9` returning `10..15`.
+- Defect found: starting the server before PostgreSQL caused `/api/ready` to recover from `503` to `200`, while `lastSeq` stayed `0`, because a one-time readiness probe in `server/main.ts` prevented `matchScheduler.start()` from running its own bounded retry loop.
+
+### Correction & local regression verification
+
+- Applied `phase-03-startup.patch` cleanly via `git apply --check` and `git apply` (`server/main.ts` now calls `matchScheduler.start()` unconditionally once after `app.listen` whenever `matchScheduler` exists).
+- Added `tests/integration/startupRecovery.test.ts`: launches compiled `dist-server/server/main.js` against a local toggleable TCP proxy initially rejecting connections (never stopping the user's DB), asserts `/api/health` is `200` and `/api/ready` is `503`, opens the proxy to a migrated isolated `krikbuzz_test` schema, and asserts `/api/ready` becomes `200` and at least two sequential balls (`seq 1, 2`) commit automatically with zero admin POST, browser, or restart.
+- Local verification after patch: `build` (`0`), `typecheck` (`0`), `lint` (`0`), `npm test -- --run` (`0`, `30/30`), `npm run test:integration` (`0`, `17/17`, `startupRecovery.test.ts` passed in `2971ms`), `npm run smoke` (`0`, `demo seq=3`).
+- Suggested commit for this correction: `fix: resume demo when PostgreSQL becomes available after startup`.

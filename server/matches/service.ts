@@ -109,6 +109,7 @@ export interface StreamBallsSession {
 export interface MatchService {
   listMatches: () => Promise<MatchSummaryDto[]>;
   matchExists: (matchId: string) => Promise<boolean>;
+  getHeadSeq: (matchId: string) => Promise<number | null>;
   getNextBallAt: (matchId?: string) => Promise<Date | null>;
   runTick: (options?: RunTickOptions) => Promise<TickResult>;
   openBallsStream: (matchId: string, since: number, pageSize?: number) => Promise<StreamBallsSession>;
@@ -189,7 +190,13 @@ function toBallEventDto(row: BallJoinRow): BallEventDto {
     bowler: row.bowler_name,
     dismissedId: row.dismissed_id,
     dismissed: row.dismissed_name,
-    score: row.score_after,
+    score: {
+      runs: row.score_after.runs,
+      wickets: row.score_after.wickets,
+      legalBalls: row.score_after.legalBalls,
+      overs: row.score_after.overs,
+      runRate: row.score_after.runRate,
+    },
     occurredAt: row.occurred_at.toISOString(),
     commentary: null,
   };
@@ -217,6 +224,18 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
       [matchId],
     );
     return result.rows[0]?.exists === true;
+  }
+
+  async function getHeadSeq(matchId: string): Promise<number | null> {
+    const result = await pool.query<{ last_seq: string | number }>(
+      'SELECT last_seq FROM matches WHERE id = $1',
+      [matchId],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    return toSafeNonNegativeInt(row.last_seq, 'last_seq');
   }
 
   async function getNextBallAt(matchId = DEMO_MATCH_ID): Promise<Date | null> {
@@ -421,102 +440,86 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
     };
   }
 
+  // Uses brief per-query pool checkouts (never pins a DB connection across slow HTTP or WS drains).
+  // Committed ball rows with seq <= highWaterMark are immutable, keeping keyset pages coherent.
   async function openBallsStream(
     matchId: string,
     since: number,
     pageSize = defaultPageSize,
   ): Promise<StreamBallsSession> {
-    const client = await pool.connect();
-    let released = false;
+    const highWaterMark = await getHeadSeq(matchId);
+    if (highWaterMark === null) {
+      throw new MatchNotFoundError(matchId);
+    }
+    if (since > highWaterMark) {
+      throw new FutureCursorError(since, highWaterMark);
+    }
 
+    let released = false;
     const release = () => {
-      if (!released) {
-        released = true;
-        client.release();
+      released = true;
+    };
+
+    const iteratePages = async (
+      onPage: (balls: BallEventDto[]) => Promise<boolean>,
+    ): Promise<void> => {
+      let cursor = since;
+      while (!released && cursor < highWaterMark) {
+        const pageResult = await pool.query<BallJoinRow>(
+          `SELECT
+             b.match_id,
+             b.seq,
+             b.cycle,
+             b.innings,
+             b.over_no,
+             b.kind,
+             b.bat_runs,
+             b.extras,
+             b.is_legal,
+             b.is_wicket,
+             b.free_hit,
+             b.striker_id,
+             s.name AS striker_name,
+             b.non_striker_id,
+             ns.name AS non_striker_name,
+             b.bowler_id,
+             bw.name AS bowler_name,
+             b.dismissed_id,
+             dm.name AS dismissed_name,
+             b.score_after,
+             b.occurred_at
+           FROM balls b
+           INNER JOIN players s ON s.id = b.striker_id
+           INNER JOIN players ns ON ns.id = b.non_striker_id
+           INNER JOIN players bw ON bw.id = b.bowler_id
+           LEFT JOIN players dm ON dm.id = b.dismissed_id
+           WHERE b.match_id = $1
+             AND b.seq > $2
+             AND b.seq <= $3
+           ORDER BY b.seq ASC
+           LIMIT $4`,
+          [matchId, cursor, highWaterMark, pageSize],
+        );
+
+        if (released || pageResult.rows.length === 0) {
+          break;
+        }
+
+        const balls = pageResult.rows.map(toBallEventDto);
+        const lastBall = balls[balls.length - 1];
+        if (!lastBall) {
+          break;
+        }
+        cursor = lastBall.seq;
+
+        const shouldContinue = await onPage(balls);
+        if (!shouldContinue) {
+          break;
+        }
       }
     };
 
-    try {
-      const headResult = await client.query<{ last_seq: string | number }>(
-        'SELECT last_seq FROM matches WHERE id = $1',
-        [matchId],
-      );
-      const headRow = headResult.rows[0];
-      if (!headRow) {
-        release();
-        throw new MatchNotFoundError(matchId);
-      }
-
-      const highWaterMark = toSafeNonNegativeInt(headRow.last_seq, 'last_seq');
-      if (since > highWaterMark) {
-        release();
-        throw new FutureCursorError(since, highWaterMark);
-      }
-
-      const iteratePages = async (
-        onPage: (balls: BallEventDto[]) => Promise<boolean>,
-      ): Promise<void> => {
-        let cursor = since;
-        while (cursor < highWaterMark) {
-          const pageResult = await client.query<BallJoinRow>(
-            `SELECT
-               b.match_id,
-               b.seq,
-               b.cycle,
-               b.innings,
-               b.over_no,
-               b.kind,
-               b.bat_runs,
-               b.extras,
-               b.is_legal,
-               b.is_wicket,
-               b.free_hit,
-               b.striker_id,
-               s.name AS striker_name,
-               b.non_striker_id,
-               ns.name AS non_striker_name,
-               b.bowler_id,
-               bw.name AS bowler_name,
-               b.dismissed_id,
-               dm.name AS dismissed_name,
-               b.score_after,
-               b.occurred_at
-             FROM balls b
-             INNER JOIN players s ON s.id = b.striker_id
-             INNER JOIN players ns ON ns.id = b.non_striker_id
-             INNER JOIN players bw ON bw.id = b.bowler_id
-             LEFT JOIN players dm ON dm.id = b.dismissed_id
-             WHERE b.match_id = $1
-               AND b.seq > $2
-               AND b.seq <= $3
-             ORDER BY b.seq ASC
-             LIMIT $4`,
-            [matchId, cursor, highWaterMark, pageSize],
-          );
-
-          if (pageResult.rows.length === 0) {
-            break;
-          }
-
-          const balls = pageResult.rows.map(toBallEventDto);
-          const lastBall = balls[balls.length - 1];
-          if (!lastBall) {
-            break;
-          }
-          cursor = lastBall.seq;
-
-          const shouldContinue = await onPage(balls);
-          if (!shouldContinue) {
-            break;
-          }
-        }
-      };
-
-      return { highWaterMark, iteratePages, release };
-    } catch (error) {
-      release();
-      throw error;
-    }
+    return { highWaterMark, iteratePages, release };
   }
 
   async function readBallsSince(
@@ -540,6 +543,7 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
   return {
     listMatches,
     matchExists,
+    getHeadSeq,
     getNextBallAt,
     runTick,
     openBallsStream,

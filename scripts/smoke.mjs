@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverEntry = path.join(rootDir, 'dist-server', 'server', 'main.js');
@@ -214,8 +215,27 @@ async function run() {
     });
     assert.equal(unauthSimulateRes.status, 401, 'Expected unauthenticated simulate status 401');
 
+    // 10. Real WebSocket upgrade check (non-upgrade /ws remains JSON 404 above).
+    const wsUrl = `${baseUrl.replace(/^http:/, 'ws:')}/ws?matchId=demo&since=${demo.lastSeq}`;
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      const timer = setTimeout(() => {
+        ws.terminate();
+        reject(new Error('WebSocket upgrade timed out in smoke check'));
+      }, 5000);
+      ws.once('open', () => {
+        clearTimeout(timer);
+        ws.close(1000, 'Smoke ok');
+        resolve();
+      });
+      ws.once('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+    });
+
     process.stdout.write(
-      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404, missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401\n`,
+      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404(http)/open(upgrade), missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401\n`,
     );
   } catch (error) {
     if (stderrBuffer.trim().length > 0) {

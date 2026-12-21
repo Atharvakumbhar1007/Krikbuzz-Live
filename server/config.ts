@@ -28,6 +28,12 @@ export interface AppConfig {
   readonly AUTH_SIGNUP_RATE_LIMIT_MAX: number;
   readonly AUTH_LOGIN_RATE_LIMIT_MAX: number;
   readonly AUTH_RATE_LIMIT_WINDOW_MS: number;
+  readonly WS_ALLOWED_ORIGINS: readonly string[];
+  readonly WS_MAX_BUFFERED_BYTES: number;
+  readonly WS_MAX_QUEUE_LENGTH: number;
+  readonly WS_HEARTBEAT_INTERVAL_MS: number;
+  readonly WS_REPAIR_INTERVAL_MS: number;
+  readonly WS_MAX_PAYLOAD_BYTES: number;
 }
 
 export function loadEnvFileIfPresent(envPath = path.resolve(process.cwd(), '.env')): void {
@@ -144,6 +150,65 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     3600000,
     issues,
   );
+  const wsMaxBufferedBytes = parseStrictInt(
+    env.WS_MAX_BUFFERED_BYTES,
+    'WS_MAX_BUFFERED_BYTES',
+    262144,
+    1024,
+    16777216,
+    issues,
+  );
+  const wsMaxQueueLength = parseStrictInt(
+    env.WS_MAX_QUEUE_LENGTH,
+    'WS_MAX_QUEUE_LENGTH',
+    200,
+    1,
+    10000,
+    issues,
+  );
+  const wsHeartbeatIntervalMs = parseStrictInt(
+    env.WS_HEARTBEAT_INTERVAL_MS,
+    'WS_HEARTBEAT_INTERVAL_MS',
+    25000,
+    50,
+    120000,
+    issues,
+  );
+  const wsRepairIntervalMs = parseStrictInt(
+    env.WS_REPAIR_INTERVAL_MS,
+    'WS_REPAIR_INTERVAL_MS',
+    2000,
+    50,
+    60000,
+    issues,
+  );
+  const wsMaxPayloadBytes = parseStrictInt(
+    env.WS_MAX_PAYLOAD_BYTES,
+    'WS_MAX_PAYLOAD_BYTES',
+    1024,
+    64,
+    65536,
+    issues,
+  );
+
+  const wsAllowedOrigins: string[] = [];
+  if (env.WS_ALLOWED_ORIGINS !== undefined && env.WS_ALLOWED_ORIGINS.trim().length > 0) {
+    for (const part of env.WS_ALLOWED_ORIGINS.split(',')) {
+      const candidate = part.trim();
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          issues.push('WS_ALLOWED_ORIGINS entries must use http:// or https://');
+          break;
+        }
+        wsAllowedOrigins.push(parsed.origin);
+      } catch {
+        issues.push('WS_ALLOWED_ORIGINS contains an invalid origin URL');
+        break;
+      }
+    }
+  }
 
   const rawHost = env.HOST;
   const host =
@@ -190,6 +255,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     AUTH_SIGNUP_RATE_LIMIT_MAX: authSignupRateLimitMax,
     AUTH_LOGIN_RATE_LIMIT_MAX: authLoginRateLimitMax,
     AUTH_RATE_LIMIT_WINDOW_MS: authRateLimitWindowMs,
+    WS_ALLOWED_ORIGINS: wsAllowedOrigins,
+    WS_MAX_BUFFERED_BYTES: wsMaxBufferedBytes,
+    WS_MAX_QUEUE_LENGTH: wsMaxQueueLength,
+    WS_HEARTBEAT_INTERVAL_MS: wsHeartbeatIntervalMs,
+    WS_REPAIR_INTERVAL_MS: wsRepairIntervalMs,
+    WS_MAX_PAYLOAD_BYTES: wsMaxPayloadBytes,
   };
 
   if (databaseUrl !== undefined) {

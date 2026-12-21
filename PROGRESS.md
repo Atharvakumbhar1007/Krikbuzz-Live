@@ -1,13 +1,13 @@
 # Krikbuzz Live | Progress
 
-21 December 2026 · Phases 01 and 02 independently reviewed and approved; Phase 03 persistent cricket simulator and match APIs implemented and locally verified (awaiting review). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, and `docs/evidence/phase-03.md`.
+21 December 2026 · Phases 01 and 02 independently reviewed and approved; Phase 03 reviewed with startup recovery patch applied and verified; Phase 04 WebSockets and mobile match centre implemented and locally verified (browser/screenshots unverified; deployed 50-client verification pending). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, `docs/evidence/phase-03.md`, and `docs/evidence/phase-04.md`.
 
 | Phase | Status | Evidence |
 |---|---|---|
 | 01 Foundation | Reviewed (approved) | Corrected source passed independent typecheck, lint, 16 contract/client tests, 4 real PostgreSQL tests, build, smoke, and direct start; local archive verified (`38` files, `100389` bytes, exit `0`); see `docs/evidence/phase-01.md` |
 | 02 Authentication | Reviewed (approved) | Independently verified on 21 Dec 2026 (22 unit/contract, 10 real PG 17.12 tests, build, compiled migrate, smoke, review ZIP, Chromium 360px/1366px auth flows with no overflow); see `docs/evidence/phase-02.md` |
-| 03 Cricket and simulator | Locally verified (awaiting review) | `003_match_engine.sql`, pure scoring engine, `FOR UPDATE` tick tx, lifecycle scheduler, match/balls/simulate APIs, 30 unit/contract + 16 real PG integration tests, 14-ball zero-viewer cadence probe (`max=2513ms`, `0` gaps/dups), restart continuity & live `401/403/200`; see `docs/evidence/phase-03.md` |
-| 04 Live delivery | Planned | None |
+| 03 Cricket and simulator | Reviewed (patch applied & verified) | Independent review passed 46 tests, 13 balls (`max=2.519s`), restart to `15`, REST `since=9`; applied `phase-03-startup.patch` + `startupRecovery.test.ts` regression; see `docs/evidence/phase-03.md` |
+| 04 Live delivery | Locally verified (awaiting review) | Raw `ws` hub, replay barrier, brief-pool streaming, mobile dark-stadium match centre, `36` unit/contract + `21` real PG tests, local 50-client × 30-ball probe (`1500/1500`, `0` missing/dup/outOfOrder/mismatch, `max=150ms < 1000ms`), `10`-client reconnect mid-replay; browser/screenshots unverified & deployed 50-client pending; see `docs/evidence/phase-04.md` |
 | 05 Predictions | Planned | None |
 | 06 Moderated chat | Planned | None |
 | 07 Commentary and Ask | Planned | None |
@@ -140,5 +140,40 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
 - **Evidence location:** `docs/evidence/phase-03.md` and `Krikbuzz-Live-Phase-03-Review.zip`.
 - **Reviewer verdict:** Awaiting review.
 - **Next step:** Review Phase 03 code and evidence before starting Phase 04.
+
+### 2026-12-21 · Phase 03 · Startup Recovery Fix · Status: locally verified
+
+- **Independent review finding:** Original Phase 03 archive passed 30 unit/contract + 16 PG tests, build, smoke, 3 migrations + rerun, 13 deliveries (max steady-state gap `2.519s`), restart to `15`, and REST `since=9` returning `10..15`, but starting the server before PostgreSQL kept `lastSeq` at `0` after readiness recovered because `server/main.ts` gated `matchScheduler.start()` on a one-time DB probe.
+- **Fix applied:** Applied `phase-03-startup.patch` cleanly to `server/main.ts` (`matchScheduler.start()` runs once after `app.listen`, relying on its bounded backoff retry). Added `tests/integration/startupRecovery.test.ts` using a local toggleable TCP proxy to an isolated `krikbuzz_test` schema.
+- **Commands and exit codes (local):** `npm run build` → `0`, `npm run typecheck` → `0`, `npm run lint` → `0`, `npm test -- --run` → `0` (`30/30`), `npm run test:integration` → `0` (`17/17`, `startupRecovery.test.ts` passed in `2971ms`), `npm run smoke` → `0` (`demo seq=3`).
+- **Suggested commit:** `fix: resume demo when PostgreSQL becomes available after startup`.
+- **Evidence location:** `docs/evidence/phase-03.md`.
+- **Next step:** Implement Phase 04 WebSockets and mobile match centre.
+
+### 2026-12-21 · Phase 04 · Attempt 1 · Status: locally verified (browser unverified; deployed 50-client pending)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), distinct `krikbuzz_dev` and `krikbuzz_test`. Unrelated container `jobmarketiq-frontend` occupies `3000`/`5173`, so direct `npm start` used `PORT=3100`.
+- **Commit / diff state:** Uncommitted Phase 03 startup patch + Phase 04 changes on `main`. No commit, push, deploy, or Phase 05 work.
+- **Changed / added paths:** `server/realtime/{protocol,hub}.ts`, `server/matches/{service,routes}.ts`, `server/{app,config,main}.ts`, `client/src/features/match/{matchStore.ts,useMatchFeed.ts,MatchCentre.tsx,MatchCentre.module.css}`, `client/src/{App.tsx,App.module.css}`, `scripts/{ws-load-probe,smoke,review-zip}.mjs`, `tests/unit/realtimeAndStore.test.ts`, `tests/integration/realtime.test.ts`, `.env.example`, `.github/workflows/ci.yml`, `package.json`, `package-lock.json`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `README.md`, `docs/PHASE_04.md`, `docs/evidence/phase-04.md`.
+- **Dependencies added:** `ws@8.23.4`, `@types/ws@8.18.2`.
+- **Commands and exit codes (final run):**
+  - `npm ci --no-audit --no-fund` → `0` (`added 269 packages in 10s`)
+  - `npm run build` → `0` (`dist/client` in `243ms`; `dist-server` compiled)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings)
+  - `npm run db:migrate` (run 1 & run 2) → `0` (`applied=0 skipped=3 total=3` both)
+  - `npm test -- --run` → `0` (`5` files, `36 passed (36)`)
+  - `npm run test:integration` → `0` (`5` files, `21 passed (21)`)
+  - `npm run smoke` → `0` (`ws=404(http)/open(upgrade)`, `matches=200(demo seq=7)`, `balls=200(7)`, `simulateUnauth=401`)
+  - Direct `npm start` probe (`PORT=3100`) → `0` (`home=200`, `health=200`, `ready=200`, `matches=200`, `wsHttp=404`, `wsUpgrade=true`, `authMe=401 no-store`, `missingApi=404`, `missingAsset=404`)
+  - `npm run test:ws-load` (`env=local`) → `0` (`50` clients × `30` balls = `1500/1500`, `missing=0`, `duplicates=0`, `outOfOrder=0`, `restMismatch=0`, `min=6ms avg=26ms p50=19ms p95=59ms p99=149ms max=150ms < 1000ms`, `GEN_GAP_MS min=2453 max=2573`, `10`-client reconnect mid-replay `fromSeq=27 toSeq=32 missing=0 duplicates=0 outOfOrder=0`)
+  - `npm run review:zip` → generated & verified (`Krikbuzz-Live-Phase-04-Review.zip`)
+- **Defects found & fixed during Attempt 1:**
+  - Fixed `TS2367` in `server/realtime/hub.ts` (`isClientClosed` helper), `outcome.action === 'applied'` narrowing in `client/src/features/match/useMatchFeed.ts`, `.js` extensions on `shared/` imports in `client/src/features/match/matchStore.ts`, and `prefer-const` in `server/main.ts` and `tests/integration/realtime.test.ts`.
+  - Fixed `restMismatch=1500` caught by `test:ws-load` strict `JSON.stringify` check: PostgreSQL `JSONB` reorders `score_after` keys; rebuilt `score` in `toBallEventDto` (`server/matches/service.ts`) in canonical `createScoreDto` order so live WS and REST frames match byte-for-byte.
+- **Unverified / skipped:** Interactive browser check & screenshots at `360px` / `1366px` (**unverified** — Chrome `DevToolsActivePort` absent). Deployed 50-client verification (**pending** — no staging endpoint provided). GitHub Actions CI run (**not observed** — no push performed).
+- **Evidence location:** `docs/evidence/phase-04.md` and `Krikbuzz-Live-Phase-04-Review.zip`.
+- **Reviewer verdict:** Awaiting review.
+- **Next step:** Review Phase 04 (including manual/browser check at `360px` and desktop, plus staging 50-client probe once a host is authorized) before beginning Phase 05.
 
 

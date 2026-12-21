@@ -62,14 +62,14 @@ jobs:
           echo "$second_output"
           echo "$second_output" | grep -q "applied=0"
 
-      - name: Run PostgreSQL integration tests
-        run: npm run test:integration
-
       - name: Build client and server
         run: npm run build
 
       - name: Run compiled migration check (no tsx)
         run: node dist-server/server/db/migrate.js
+
+      - name: Run PostgreSQL integration tests
+        run: npm run test:integration
 
       - name: Run production smoke test
         run: npm run smoke

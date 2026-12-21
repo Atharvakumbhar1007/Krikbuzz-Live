@@ -2,9 +2,9 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, and **Phase 03 (Persistent Cricket Simulator and Match APIs)**.
+This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, and **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**.
 
-## What exists in Phases 01–03
+## What exists in Phases 01–04
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
@@ -13,10 +13,11 @@ This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Auth
 - `GET /api/matches/:id/balls?since=42` — streams `{balls:[...]}` strictly ascending where `seq > since` through a fixed high-water mark `H` using indexed keyset pagination, backpressure handling, and disconnect cleanup. Defaults `since` to `0`, returns `{"balls":[]}` when `since === H`, rejects invalid/repeated/negative/fractional/unsafe/future cursors with `400`, and returns `404` for unknown matches.
 - `POST /api/matches/:id/simulate` — protected by real `requireAdmin` (`401` unauthenticated, `403` fan, `404` unknown match, `200` idempotent start for `demo` without forcing deliveries or resetting history).
 - Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), and `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed).
-- Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once DB readiness passes at startup (no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
-- Mobile-first UI with the live `GET /api/health` diagnostic and accessible **Sign in / Create account** forms (in-memory session tokens; refresh signs out).
+- `GET /ws?matchId=demo&since=42` — raw public read-only WebSocket (`ws`, no Socket.IO, no tokens in URL) streaming plain JSON `BallEventDto` frames identical to REST with ordered replay before live updates, origin allowlist (permitting originless clients), ping/pong heartbeat, slow-consumer `1013` isolation, unsolicited write `1008` rejection, and missed-callback SQL gap repair. Non-upgrade HTTP requests to `GET /ws` return JSON `404`.
+- Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once the server starts (even if PostgreSQL becomes available after startup, with bounded backoff and no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
+- Mobile-first dark-stadium **Live Match Centre** (`client/src/features/match/`) showing the real `demo` match (`Deccan Comets vs Coastal Strikers`), visible `Simulated live` badge, sticky scoreboard, active crease sourced from snapshot refreshes, current over strip retaining extras, factual delivery feed, caught-up reconnect banner, stale/offline/retry/loading/empty states, polite coalesced screen-reader announcements, and reduced-motion support. Secondary **Account** and **Diagnostics** tabs stay mounted so tab switches never drop the WebSocket or in-memory auth session.
 
-No WebSockets, live scoreboard UI, predictions, chat, or AI features exist yet.
+No predictions, chat, or AI commentary/Ask features exist yet (Phase 05+).
 
 ## Prerequisites
 
@@ -83,8 +84,9 @@ No WebSockets, live scoreboard UI, predictions, chat, or AI features exist yet.
 | `npm run db:migrate` | Runs pending numbered SQL migrations using `DATABASE_URL`. |
 | `npm run build` | Builds Vite client into `dist/client` and compiles server into `dist-server/`. |
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
-| `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/WS/asset 404s. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-03-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/asset 404s, non-upgrade `GET /ws` JSON 404, real WS upgrade open, match/balls APIs, and unauthenticated simulate `401`. |
+| `npm run test:ws-load` | Runs `scripts/ws-load-probe.mjs` (50 simultaneous raw `ws` clients × 30 consecutive live balls + 10-client reconnect mid-replay). Defaults to a self-hosted ephemeral local run on an isolated `krikbuzz_test` schema; pass `--url <baseUrl>` or `WS_LOAD_URL` for a staging target. |
+| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-04-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
@@ -211,9 +213,22 @@ curl -X POST http://127.0.0.1:3100/api/matches/demo/simulate \
 
   Existing active tokens pick up the updated role immediately on the next request because `requireAuth` / `requireAdmin` load `users.role` from PostgreSQL on every protected call.
 
+## Real-Time WebSocket Stream (`GET /ws`)
+
+```text
+ws://127.0.0.1:3100/ws?matchId=demo&since=42
+```
+
+- **Public read-only:** Never put tokens in query strings. Unsolicited client frames close with `1008`.
+- **Exact payload equality:** Each frame is one plain JSON `BallEventDto` with `"type": "ball"` and integer `seq`, identical to `GET /api/matches/:id/balls`.
+- **Replay then live:** Clients bootstrap from `GET /api/matches`, fetch display history with `since=max(0, lastSeq - 36)`, and subscribe from `lastSeq`. The hub registers the socket as `catching_up` before reading head `H`, replays `since < seq <= H` via brief pool queries, buffers live arrivals, drops duplicates `<= H`, repairs gaps, and switches synchronously to `live`.
+- **Non-blocking & isolated:** `onCommitted` enqueues asynchronously; slow consumers exceeding `WS_MAX_BUFFERED_BYTES` or `WS_MAX_QUEUE_LENGTH` are disconnected with `1013` retryable close without stalling the simulator or other readers.
+- **Origin policy:** Supplied `Origin` headers are checked against same-host and `WS_ALLOWED_ORIGINS`; originless CLI/test clients are permitted.
+- **Non-upgrade requests:** Plain HTTP `GET /ws` returns JSON `404` so smoke checks and API error handling remain strict.
+
 ## Environment Variables
 
-See `.env.example` for the full list of names (`NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `DATABASE_URL`, `TEST_DATABASE_URL`, `DB_POOL_MAX`, `DB_CONNECT_TIMEOUT_MS`, `READY_TIMEOUT_MS`, `SESSION_TTL_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT_MAX`, `AUTH_LOGIN_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `VITE_DEV_PORT`, `API_PORT`). Never prefix database or secret variables with `VITE_`.
+See `.env.example` for the full list of names (`NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `DATABASE_URL`, `TEST_DATABASE_URL`, `DB_POOL_MAX`, `DB_CONNECT_TIMEOUT_MS`, `READY_TIMEOUT_MS`, `SESSION_TTL_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT_MAX`, `AUTH_LOGIN_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `WS_ALLOWED_ORIGINS`, `WS_MAX_BUFFERED_BYTES`, `WS_MAX_QUEUE_LENGTH`, `WS_HEARTBEAT_INTERVAL_MS`, `WS_REPAIR_INTERVAL_MS`, `WS_MAX_PAYLOAD_BYTES`, `VITE_DEV_PORT`, `API_PORT`). Never prefix database or secret variables with `VITE_`.
 
 ## Troubleshooting
 

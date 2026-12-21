@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-03-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-04-Review.zip');
 
-// Explicit allowlist of reviewed Phase 01 + 02 + 03 files.
+// Explicit allowlist of reviewed Phase 01–04 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -21,15 +21,21 @@ const ALLOWLIST = [
   'client/src/features/auth/AuthPanel.module.css',
   'client/src/features/auth/AuthPanel.tsx',
   'client/src/features/auth/authClient.ts',
+  'client/src/features/match/MatchCentre.module.css',
+  'client/src/features/match/MatchCentre.tsx',
+  'client/src/features/match/matchStore.ts',
+  'client/src/features/match/useMatchFeed.ts',
   'client/src/healthClient.ts',
   'client/src/main.tsx',
   'compose.yaml',
   'docs/PHASE_01.md',
   'docs/PHASE_02.md',
   'docs/PHASE_03.md',
+  'docs/PHASE_04.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
   'docs/evidence/phase-03.md',
+  'docs/evidence/phase-04.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
   'migrations/002_sessions.sql',
@@ -40,6 +46,7 @@ const ALLOWLIST = [
   'scripts/review-zip.mjs',
   'scripts/smoke.mjs',
   'scripts/start.mjs',
+  'scripts/ws-load-probe.mjs',
   'server/app.ts',
   'server/auth/guards.ts',
   'server/auth/password.ts',
@@ -57,6 +64,8 @@ const ALLOWLIST = [
   'server/matches/routes.ts',
   'server/matches/scheduler.ts',
   'server/matches/service.ts',
+  'server/realtime/hub.ts',
+  'server/realtime/protocol.ts',
   'shared/contracts.ts',
   'shared/cricket.ts',
   'tests/contract/authValidation.test.ts',
@@ -65,7 +74,10 @@ const ALLOWLIST = [
   'tests/integration/auth.test.ts',
   'tests/integration/db.test.ts',
   'tests/integration/matches.test.ts',
+  'tests/integration/realtime.test.ts',
+  'tests/integration/startupRecovery.test.ts',
   'tests/unit/cricket.test.ts',
+  'tests/unit/realtimeAndStore.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',
   'tsconfig.tests.json',

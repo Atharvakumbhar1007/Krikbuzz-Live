@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type {
   ErrorResponse,
@@ -65,22 +64,41 @@ function sendError(reply: FastifyReply, statusCode: number, code: string, messag
   return reply.code(statusCode).type('application/json; charset=utf-8').send(body);
 }
 
-async function writeWithBackpressure(
-  reply: FastifyReply,
+export interface WritableBackpressureTarget {
+  readonly destroyed: boolean;
+  write(chunk: string): boolean;
+  once(event: 'drain' | 'close', listener: () => void): unknown;
+  removeListener(event: 'drain' | 'close', listener: () => void): unknown;
+}
+
+export async function writeWithBackpressure(
+  stream: WritableBackpressureTarget,
   chunk: string,
   isDisconnected: () => boolean,
 ): Promise<boolean> {
-  if (isDisconnected() || reply.raw.destroyed) {
+  if (isDisconnected() || stream.destroyed) {
     return false;
   }
-  if (reply.raw.write(chunk)) {
+  if (stream.write(chunk)) {
     return true;
   }
-  await Promise.race([
-    once(reply.raw, 'drain'),
-    once(reply.raw, 'close'),
-  ]);
-  return !isDisconnected() && !reply.raw.destroyed;
+  await new Promise<void>((resolve) => {
+    const onDrain = () => {
+      cleanup();
+      resolve();
+    };
+    const onClose = () => {
+      cleanup();
+      resolve();
+    };
+    const cleanup = () => {
+      stream.removeListener('drain', onDrain);
+      stream.removeListener('close', onClose);
+    };
+    stream.once('drain', onDrain);
+    stream.once('close', onClose);
+  });
+  return !isDisconnected() && !stream.destroyed;
 }
 
 export function registerMatchRoutes(
@@ -150,7 +168,7 @@ export function registerMatchRoutes(
         'X-Frame-Options': 'DENY',
       });
 
-      const opened = await writeWithBackpressure(reply, '{"balls":[', () => disconnected);
+      const opened = await writeWithBackpressure(reply.raw, '{"balls":[', () => disconnected);
       if (!opened) {
         return;
       }
@@ -165,7 +183,7 @@ export function registerMatchRoutes(
           chunk += (wroteAny ? ',' : '') + JSON.stringify(ball);
           wroteAny = true;
         }
-        return writeWithBackpressure(reply, chunk, () => disconnected);
+        return writeWithBackpressure(reply.raw, chunk, () => disconnected);
       });
 
       if (!disconnected && !reply.raw.destroyed) {
