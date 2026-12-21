@@ -261,12 +261,14 @@ function AppShell({
 
           <section className={styles.notePanel} aria-labelledby="scope-heading">
             <h2 id="scope-heading" className={styles.noteHeading}>
-              Current Phase 05 scope
+              Current Phase 07 scope
             </h2>
             <p className={styles.noteText}>
               Real-time WebSocket match centre, missed-ball replay, over predictions with atomic
-              locking, automatic over settlement, live leaderboard, authentication, and PostgreSQL
-              persistence are active. Moderated chat and AI features arrive in later phases.
+              locking, automatic over settlement, live leaderboard, moderated fan chat (rolling
+              5 messages / 10s), background AI ball commentary with delivery-only validation and
+              finite variant caching, database-grounded Ask the Match assistant, authentication,
+              and PostgreSQL persistence are active.
             </p>
           </section>
         </div>

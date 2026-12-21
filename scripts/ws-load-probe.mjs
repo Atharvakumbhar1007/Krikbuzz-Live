@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import pg from 'pg';
 import WebSocket from 'ws';
 
@@ -103,6 +103,8 @@ function openClient(wsUrl) {
     const receipts = [];
     const summaryEvents = [];
     const leaderboardEvents = [];
+    const chatEvents = [];
+    const commentaryEvents = [];
     const timer = setTimeout(() => {
       ws.terminate();
       reject(new Error(`WebSocket open timed out: ${wsUrl}`));
@@ -110,7 +112,7 @@ function openClient(wsUrl) {
 
     ws.once('open', () => {
       clearTimeout(timer);
-      resolve({ ws, receipts, summaryEvents, leaderboardEvents });
+      resolve({ ws, receipts, summaryEvents, leaderboardEvents, chatEvents, commentaryEvents });
     });
     ws.once('error', (err) => {
       clearTimeout(timer);
@@ -125,6 +127,14 @@ function openClient(wsUrl) {
       }
       if (parsed.type === 'leaderboard') {
         leaderboardEvents.push(parsed);
+        return;
+      }
+      if (parsed.type === 'chat') {
+        chatEvents.push(parsed);
+        return;
+      }
+      if (parsed.type === 'commentary') {
+        commentaryEvents.push(parsed);
         return;
       }
       if (parsed.type !== 'ball') {
@@ -299,8 +309,10 @@ async function runLoad(baseUrl, envLabel) {
 
     const totalSummaryEvents = clients.reduce((sum, c) => sum + c.summaryEvents.length, 0);
     const totalLeaderboardEvents = clients.reduce((sum, c) => sum + c.leaderboardEvents.length, 0);
+    const totalChatEvents = clients.reduce((sum, c) => sum + c.chatEvents.length, 0);
+    const totalCommentaryEvents = clients.reduce((sum, c) => sum + c.commentaryEvents.length, 0);
     console.log(`RECEIPTS total=${latencies.length} expected=${clientCount * targetBalls} missing=${missingCount} duplicates=${duplicateCount} outOfOrder=${outOfOrderCount} restMismatch=${mismatchCount}`);
-    console.log(`NON_BALL_EVENTS summaryTotal=${totalSummaryEvents} leaderboardTotal=${totalLeaderboardEvents}`);
+    console.log(`NON_BALL_EVENTS summaryTotal=${totalSummaryEvents} leaderboardTotal=${totalLeaderboardEvents} chatTotal=${totalChatEvents} commentaryTotal=${totalCommentaryEvents}`);
     if (settlementOverTarget) {
       const clientsWithLeaderboard = clients.filter(
         (c, idx) => c.leaderboardEvents.length > (settlementBaselineBoards[idx] ?? 0),
@@ -389,6 +401,175 @@ async function runLoad(baseUrl, envLabel) {
   }
 }
 
+async function runSlowModerationChatCheck(adminPool, testDbUrlRaw) {
+  const schemaName = `test_kb_${randomBytes(8).toString('hex')}`;
+  const scopedUrl = new URL(testDbUrlRaw);
+  scopedUrl.searchParams.set('options', `-c search_path=${schemaName}`);
+  const pool = new pg.Pool({ connectionString: scopedUrl.toString(), max: 8 });
+  const loadCompiled = (rel) => import(pathToFileURL(path.join(rootDir, 'dist-server', rel)).href);
+  const { runMigrations } = await loadCompiled('server/db/migrate.js');
+  const { buildApp } = await loadCompiled('server/app.js');
+  const { createAuthService } = await loadCompiled('server/auth/service.js');
+  const { createDefaultAuthRateLimiters } = await loadCompiled('server/auth/routes.js');
+  const { createMatchService } = await loadCompiled('server/matches/service.js');
+  const { createMatchScheduler } = await loadCompiled('server/matches/scheduler.js');
+  const { createChatService } = await loadCompiled('server/chat/service.js');
+  const { createChatRateLimiter } = await loadCompiled('server/chat/limiter.js');
+  const { createCommentaryWorker } = await loadCompiled('server/commentary/worker.js');
+  const { createRealtimeHub } = await loadCompiled('server/realtime/hub.js');
+
+  let app = null;
+  let hub = null;
+  let scheduler = null;
+  let commentaryWorker = null;
+  try {
+    await adminPool.query(`CREATE SCHEMA "${schemaName}"`);
+    await runMigrations({ pool });
+
+    const hubRef = {};
+    const workerRef = {};
+    const matchService = createMatchService({
+      pool,
+      onCommitted: (ball) => hubRef.current?.enqueueCommittedBall(ball),
+      onSummaryCommitted: (summary) => hubRef.current?.enqueueMatchSummary(summary),
+      onCommentaryQueued: () => workerRef.current?.wake(),
+    });
+    hub = createRealtimeHub({ matchService });
+    hubRef.current = hub;
+    scheduler = createMatchScheduler({ matchService });
+
+    const slowCommentaryProvider = {
+      providerName: 'fixture',
+      modelName: 'slow-commentary-fixture',
+      promptVersion: 'v1',
+      generateLine: async (facts) => {
+        await sleep(5000);
+        const line = facts.isWicket
+          ? 'Wicket falls on that delivery.'
+          : facts.kind === 'wide'
+            ? 'Wide ball, 1 extra added.'
+            : facts.kind === 'no_ball'
+              ? 'No ball, 1 extra added.'
+              : facts.kind === 'dot'
+                ? 'Dot ball, no run.'
+                : facts.kind === '4'
+                  ? 'Four runs added.'
+                  : facts.kind === '6'
+                    ? 'Six runs added.'
+                    : facts.kind === '1'
+                      ? 'Single taken, 1 run added.'
+                      : facts.kind === '2'
+                        ? 'Two runs taken.'
+                        : 'Three runs taken.';
+        return { ok: true, line, provider: 'fixture', model: 'slow-commentary-fixture', promptVersion: 'v1' };
+      },
+    };
+    commentaryWorker = createCommentaryWorker({
+      pool,
+      provider: slowCommentaryProvider,
+      maxCacheVariants: 3,
+      pollIntervalMs: 250,
+      onCommentaryReady: (event) => hubRef.current?.enqueueCommentary(event),
+    });
+    workerRef.current = commentaryWorker;
+
+    const authService = createAuthService({ pool });
+    const chatService = createChatService(pool);
+    const slowFixtureModerator = {
+      moderate: async () => {
+        await sleep(1200);
+        return { decision: 'allow', source: 'llm', provider: 'fixture', model: 'slow-fixture' };
+      },
+    };
+
+    app = await buildApp({
+      logger: false,
+      authService,
+      authRateLimiters: createDefaultAuthRateLimiters({ signupMax: 20, loginMax: 20 }),
+      matchService,
+      matchScheduler: scheduler,
+      chatService,
+      chatRateLimiter: createChatRateLimiter(),
+      chatModerator: slowFixtureModerator,
+      realtimeHub: hub,
+    });
+    const baseUrl = await app.listen({ host: '127.0.0.1', port: 0 });
+    const wsBase = baseUrl.replace(/^http:/, 'ws:');
+    hub.start();
+    commentaryWorker.start();
+    scheduler.start();
+
+    const clients = await Promise.all(
+      Array.from({ length: clientCount }, () => openClient(`${wsBase}/ws?matchId=demo&since=0`)),
+    );
+    const signupRes = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'slowchat@example.com',
+        password: 'slow-chat-password-123',
+        name: 'SlowChatFan',
+      }),
+    });
+    assert.equal(signupRes.status, 201, 'Slow chat signup failed');
+    const token = (await signupRes.json()).token;
+
+    // Fire 3 concurrent slow-moderated chat messages while 5s delayed AI commentary runs alongside live balls.
+    const chatPosts = Promise.all(
+      [1, 2, 3].map((n) =>
+        fetch(`${baseUrl}/api/matches/demo/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ text: `Live chat ${n} during slow moderation and commentary` }),
+        }),
+      ),
+    );
+
+    const deadline = Date.now() + 25000;
+    while (Date.now() < deadline) {
+      const doneBalls = clients.every((c) => c.receipts.length >= 4);
+      const doneChats = clients.every((c) => c.chatEvents.length >= 3);
+      const doneCommentary = clients.every((c) => c.commentaryEvents.length >= 1);
+      if (doneBalls && doneChats && doneCommentary) break;
+      await sleep(100);
+    }
+
+    const postResponses = await chatPosts;
+    assert.ok(postResponses.every((r) => r.status === 201), 'Expected all 3 slow chat posts to return 201');
+    const chatClientsReady = clients.filter((c) => c.chatEvents.length >= 3).length;
+    const commentaryClientsReady = clients.filter((c) => c.commentaryEvents.length >= 1).length;
+    const ballMaxLatency = Math.max(...clients.flatMap((c) => c.receipts.map((r) => r.latencyMs)));
+    const firstClientSeqs = [...clients[0].receipts].sort((a, b) => a.seq - b.seq);
+    const ballGaps = [];
+    for (let i = 1; i < firstClientSeqs.length; i += 1) {
+      ballGaps.push(firstClientSeqs[i].occurredAtMs - firstClientSeqs[i - 1].occurredAtMs);
+    }
+    const maxBallGapMs = ballGaps.length > 0 ? Math.max(...ballGaps) : 0;
+
+    assert.equal(chatClientsReady, clients.length, `Not all clients received chat: ${chatClientsReady}/${clients.length}`);
+    assert.equal(commentaryClientsReady, clients.length, `Not all clients received commentary: ${commentaryClientsReady}/${clients.length}`);
+    assert.ok(ballMaxLatency < maxLatencyMs, `Ball latency exceeded threshold during slow AI: ${ballMaxLatency}ms`);
+    assert.ok(maxBallGapMs <= 3000, `Ball generation gap exceeded 3000ms during 5s delayed AI commentary: ${maxBallGapMs}ms`);
+
+    console.log(
+      `AI_DELAY_ISOLATION_CHECK mode=fixture commentaryDelayMs=5000 moderationDelayMs=1200 clients=${clients.length} chatDelivered=${chatClientsReady}/${clients.length} commentaryDelivered=${commentaryClientsReady}/${clients.length} ballMaxLatencyMs=${ballMaxLatency} maxBallGapMs=${maxBallGapMs}`,
+    );
+
+    for (const c of clients) {
+      c.ws.close(1000, 'Done');
+    }
+  } finally {
+    if (scheduler) await scheduler.stop();
+    if (commentaryWorker) await commentaryWorker.stop();
+    if (hub) await hub.close();
+    if (app) await app.close();
+    await pool.end();
+    if (/^test_kb_[0-9a-f]{16}$/.test(schemaName)) {
+      await adminPool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+    }
+  }
+}
+
 async function main() {
   if (targetUrlArg) {
     const parsed = new URL(targetUrlArg);
@@ -443,6 +624,7 @@ async function main() {
         HOST: '127.0.0.1',
         PORT: String(port),
         DATABASE_URL: scopedUrl.toString(),
+        GROQ_API_KEY: '',
         LOG_LEVEL: 'error',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -450,6 +632,9 @@ async function main() {
     });
     await waitForHealth(baseUrl);
     await runLoad(baseUrl, 'local');
+    await stopChild(child);
+    child = null;
+    await runSlowModerationChatCheck(adminPool, testDbUrlRaw);
   } finally {
     await stopChild(child);
     if (/^test_kb_[0-9a-f]{16}$/.test(schemaName)) {

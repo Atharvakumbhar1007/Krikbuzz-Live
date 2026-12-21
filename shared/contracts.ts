@@ -294,3 +294,149 @@ export const matchSummaryEventSchema = z
   .strict();
 
 export type MatchSummaryEventDto = z.infer<typeof matchSummaryEventSchema>;
+
+export const MAX_CHAT_CODE_POINTS = 500;
+
+export function countUnicodeCodePoints(value: string): number {
+  let count = 0;
+  for (const _char of value) {
+    void _char;
+    count += 1;
+  }
+  return count;
+}
+
+// Reject C0/C1 control characters except newline (\n, U+000A) so Shift+Enter works safely.
+// eslint-disable-next-line no-control-regex
+const FORBIDDEN_CHAT_CONTROL_CHARS = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
+
+export function normalizeChatText(raw: string): string {
+  return raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+}
+
+export const chatPostRequestSchema = z
+  .object({
+    text: z
+      .string()
+      .transform((raw) => normalizeChatText(raw))
+      .refine((text) => text.length > 0, { message: 'Message cannot be empty.' })
+      .refine((text) => countUnicodeCodePoints(text) <= MAX_CHAT_CODE_POINTS, {
+        message: `Message cannot exceed ${MAX_CHAT_CODE_POINTS} characters.`,
+      })
+      .refine((text) => !FORBIDDEN_CHAT_CONTROL_CHARS.test(text), {
+        message: 'Message contains unsupported control characters.',
+      }),
+  })
+  .strict();
+
+export type ChatPostRequest = z.infer<typeof chatPostRequestSchema>;
+
+export const chatMessageDtoSchema = z
+  .object({
+    id: z.number().int().positive(),
+    matchId: z.string().min(1),
+    cycle: z.number().int().positive(),
+    userId: z.string().uuid(),
+    name: z.string().min(1).max(100),
+    text: z.string().min(1),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+
+export type ChatMessageDto = z.infer<typeof chatMessageDtoSchema>;
+
+export const chatCreatedResponseSchema = z
+  .object({
+    message: chatMessageDtoSchema,
+  })
+  .strict();
+
+export type ChatCreatedResponse = z.infer<typeof chatCreatedResponseSchema>;
+
+export const chatHistoryResponseSchema = z
+  .object({
+    matchId: z.string().min(1),
+    messages: z.array(chatMessageDtoSchema),
+    hasMore: z.boolean(),
+    nextBeforeId: z.number().int().positive().nullable(),
+  })
+  .strict();
+
+export type ChatHistoryResponse = z.infer<typeof chatHistoryResponseSchema>;
+
+export const chatEventSchema = z
+  .object({
+    type: z.literal('chat'),
+    matchId: z.string().min(1),
+    message: chatMessageDtoSchema,
+  })
+  .strict();
+
+export type ChatEventDto = z.infer<typeof chatEventSchema>;
+
+export const commentaryStatusSchema = z.enum(['pending', 'processing', 'completed', 'failed']);
+export type CommentaryStatus = z.infer<typeof commentaryStatusSchema>;
+
+export const commentaryProvenanceSchema = z.enum(['fresh', 'cache_reused']);
+export type CommentaryProvenance = z.infer<typeof commentaryProvenanceSchema>;
+
+export const commentaryEventSchema = z
+  .object({
+    type: z.literal('commentary'),
+    matchId: z.string().min(1),
+    ballSeq: z.number().int().positive(),
+    line: z.string().min(1).max(180),
+  })
+  .strict();
+
+export type CommentaryEventDto = z.infer<typeof commentaryEventSchema>;
+
+export const commentaryEntrySchema = z
+  .object({
+    ballSeq: z.number().int().positive(),
+    status: commentaryStatusSchema,
+    line: z.string().min(1).max(180).nullable(),
+    provenance: commentaryProvenanceSchema.nullable(),
+    provider: z.string().min(1).nullable(),
+    model: z.string().min(1).nullable(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+
+export type CommentaryEntryDto = z.infer<typeof commentaryEntrySchema>;
+
+export const commentaryRangeResponseSchema = z
+  .object({
+    matchId: z.string().min(1),
+    entries: z.array(commentaryEntrySchema),
+  })
+  .strict();
+
+export type CommentaryRangeResponse = z.infer<typeof commentaryRangeResponseSchema>;
+
+export const MAX_ASK_CODE_POINTS = 300;
+
+export const askRequestSchema = z
+  .object({
+    question: z
+      .string()
+      .transform((raw) => raw.replace(/\r\n/g, ' ').replace(/\r|\n/g, ' ').trim())
+      .refine((text) => text.length > 0, { message: 'Question cannot be empty.' })
+      .refine((text) => countUnicodeCodePoints(text) <= MAX_ASK_CODE_POINTS, {
+        message: `Question cannot exceed ${MAX_ASK_CODE_POINTS} characters.`,
+      })
+      .refine((text) => !FORBIDDEN_CHAT_CONTROL_CHARS.test(text), {
+        message: 'Question contains unsupported control characters.',
+      }),
+  })
+  .strict();
+
+export type AskRequest = z.infer<typeof askRequestSchema>;
+
+export const askResponseSchema = z
+  .object({
+    answer: z.string().min(1),
+  })
+  .strict();
+
+export type AskResponse = z.infer<typeof askResponseSchema>;

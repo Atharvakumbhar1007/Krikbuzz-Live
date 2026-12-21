@@ -2,8 +2,17 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from './app.js';
+import { createGroqModerationProvider } from './ai/groqModeration.js';
+import { createChatModerator } from './ai/moderationService.js';
+import { createGroqIntentClassifier } from './ask/groqIntent.js';
+import { createAskService } from './ask/service.js';
+import { createRollingRateLimiter } from './auth/rateLimit.js';
 import { createDefaultAuthRateLimiters } from './auth/routes.js';
 import { createAuthService } from './auth/service.js';
+import { createChatRateLimiter } from './chat/limiter.js';
+import { createChatService } from './chat/service.js';
+import { createGroqCommentaryProvider } from './commentary/provider.js';
+import { createCommentaryWorker } from './commentary/worker.js';
 import { ConfigError, loadConfig, loadEnvFileIfPresent } from './config.js';
 import { checkDatabaseReady, createPool } from './db/pool.js';
 import { createMatchScheduler } from './matches/scheduler.js';
@@ -54,8 +63,66 @@ async function main(): Promise<void> {
   });
 
   const realtimeHubRef: { current?: ReturnType<typeof createRealtimeHub> } = {};
+  const commentaryWorkerRef: { current?: ReturnType<typeof createCommentaryWorker> } = {};
 
   const predictionService = pool ? createPredictionService(pool) : undefined;
+  const chatService = pool ? createChatService(pool) : undefined;
+  const chatRateLimiter = createChatRateLimiter({
+    maxAttempts: config.CHAT_RATE_LIMIT_MAX,
+    windowMs: config.CHAT_RATE_LIMIT_WINDOW_MS,
+  });
+  const moderationProvider = createGroqModerationProvider({
+    apiKey: config.GROQ_API_KEY,
+    model: config.AI_MODERATION_MODEL,
+    timeoutMs: config.AI_MODERATION_TIMEOUT_MS,
+    maxConcurrency: config.AI_MODERATION_MAX_CONCURRENCY,
+    onError: (reason) => {
+      // Never log message content, API keys, or raw provider responses.
+      process.stderr.write(`Moderation provider unavailable (${reason})\n`);
+    },
+  });
+  const chatModerator = createChatModerator(moderationProvider);
+  const commentaryProvider = createGroqCommentaryProvider({
+    apiKey: config.GROQ_API_KEY,
+    model: config.AI_COMMENTARY_MODEL,
+    timeoutMs: config.AI_COMMENTARY_TIMEOUT_MS,
+    maxConcurrency: 2,
+    onError: (code) => {
+      process.stderr.write(`Commentary generation unavailable (${code})\n`);
+    },
+  });
+  const commentaryWorker = pool
+    ? createCommentaryWorker({
+        pool,
+        provider: commentaryProvider,
+        maxCacheVariants: config.AI_COMMENTARY_CACHE_VARIANTS,
+        onCommentaryReady: (event) => {
+          realtimeHubRef.current?.enqueueCommentary(event);
+        },
+        onError: (error) => {
+          const name = error instanceof Error ? error.name : 'UnknownError';
+          process.stderr.write(`Commentary worker error (${name})\n`);
+        },
+      })
+    : undefined;
+  if (commentaryWorker) {
+    commentaryWorkerRef.current = commentaryWorker;
+  }
+
+  const askClassifier = createGroqIntentClassifier({
+    apiKey: config.GROQ_API_KEY,
+    model: config.AI_ASK_MODEL,
+    timeoutMs: config.AI_ASK_TIMEOUT_MS,
+    maxConcurrency: 4,
+    onError: (reason) => {
+      process.stderr.write(`Ask intent classifier unavailable (${reason})\n`);
+    },
+  });
+  const askService = pool ? createAskService({ pool, classifier: askClassifier }) : undefined;
+  const askRateLimiter = createRollingRateLimiter({
+    maxAttempts: config.ASK_RATE_LIMIT_MAX,
+    windowMs: config.ASK_RATE_LIMIT_WINDOW_MS,
+  });
 
   const matchService = pool
     ? createMatchService({
@@ -69,6 +136,9 @@ async function main(): Promise<void> {
         },
         onLeaderboardChanged: (event) => {
           realtimeHubRef.current?.enqueueLeaderboardUpdate(event);
+        },
+        onCommentaryQueued: () => {
+          commentaryWorkerRef.current?.wake();
         },
         onPostCommitError: (error) => {
           const name = error instanceof Error ? error.name : 'UnknownError';
@@ -122,6 +192,12 @@ async function main(): Promise<void> {
     ...(matchService ? { matchService } : {}),
     ...(matchScheduler ? { matchScheduler } : {}),
     ...(predictionService ? { predictionService } : {}),
+    ...(chatService ? { chatService } : {}),
+    chatRateLimiter,
+    chatModerator,
+    ...(pool ? { commentaryPool: pool } : {}),
+    ...(askService ? { askService } : {}),
+    askRateLimiter,
     ...(realtimeHub ? { realtimeHub } : {}),
     checkReady: pool
       ? async () => checkDatabaseReady(pool, config.READY_TIMEOUT_MS)
@@ -129,6 +205,9 @@ async function main(): Promise<void> {
     onClose: async () => {
       if (matchScheduler) {
         await matchScheduler.stop();
+      }
+      if (commentaryWorker) {
+        await commentaryWorker.stop();
       }
       if (realtimeHub) {
         await realtimeHub.close();
@@ -175,6 +254,10 @@ async function main(): Promise<void> {
 
   if (realtimeHub) {
     realtimeHub.start();
+  }
+
+  if (commentaryWorker) {
+    commentaryWorker.start();
   }
 
   if (matchScheduler) {

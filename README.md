@@ -2,9 +2,9 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, and **Phase 05 (Over Predictions and Live Leaderboard)**.
+This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, **Phase 05 (Over Predictions and Live Leaderboard)**, **Phase 06 (Real-Time Fan Chat and AI Moderation)**, and **Phase 07 (AI Ball Commentary and Grounded Ask the Match)**.
 
-## What exists in Phases 01–05
+## What exists in Phases 01–07
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
@@ -12,7 +12,14 @@ This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Auth
 - `GET /api/matches` — returns `{matches:[...]}` containing `demo` (`Deccan Comets vs Coastal Strikers`), teams, cycle, innings, `lastSeq`, score, active batters/bowler, target when chasing, and scheduling metadata from a single coherent row.
 - `GET /api/matches/:id/balls?since=42` — streams `{balls:[...]}` strictly ascending where `seq > since` through a fixed high-water mark `H` using indexed keyset pagination, backpressure handling, and disconnect cleanup. Defaults `since` to `0`, returns `{"balls":[]}` when `since === H`, rejects invalid/repeated/negative/fractional/unsafe/future cursors with `400`, and returns `404` for unknown matches.
 - `POST /api/matches/:id/simulate` — protected by real `requireAdmin` (`401` unauthenticated, `403` fan, `404` unknown match, `200` idempotent start for `demo` without forcing deliveries or resetting history).
-- Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed), and `004_predictions.sql` (`predictions` with unique pick constraint, coherence checks, and lookup indexes).
+- Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed), `004_predictions.sql` (`predictions` with unique pick constraint, coherence checks, and lookup indexes), `005_chat.sql` (`chat_messages` continuous match-scoped history with cycle marker and descending index), and `006_commentary.sql` (`commentary` job queue + output ledger and `commentary_variant_cache` finite generic model cache).
+- AI ball commentary & grounded Ask the Match (Phase 07):
+  - Background commentary worker (`server/commentary/worker.ts`) claims pending jobs via `FOR UPDATE SKIP LOCKED` prioritizing recent `seq DESC`, releases the DB connection before calling Groq (`openai/gpt-oss-20b`), recovers expired leases, retries `429`/errors with backoff, validates strict delivery-only single sentences (`server/commentary/validator.ts`), caches validated generic variants in PostgreSQL (`provenance: 'fresh' | 'cache_reused'`), and broadcasts secondary `{type:"commentary",matchId,ballSeq,line}` events without touching ball cursors.
+  - `GET /api/matches/:id/commentary?from=...&to=...` — bounded range lookup (default latest `36`, max span `100`).
+  - `POST /api/matches/:id/ask` — public read-only endpoint (`{question}`, `1–300` Unicode code points, per-IP rate limit with `429` + `Retry-After`). Rejects prompt/SQL injection deterministically, uses Groq strictly to classify allowlisted intents/parameters (`score`, `top_scorer`, `batter_runs`, `wickets`, `run_rate`, `target`, `last_completed_over`, `fours`, `sixes`, `unsupported`), verifies roster names against the question, reads a single `REPEATABLE READ READ ONLY` PostgreSQL snapshot, constructs all numeric answers deterministically in TypeScript, and returns exact `{"answer":"..."}` on `200` (or `400`/`404`/`429`/`503`).
+- Real-time fan chat & AI moderation:
+  - `GET /api/matches/:id/chat?before=<id>&limit=50` — public oldest-first history pages (`default 50`, `cap 100`, exclusive `before` cursor independent of `balls.seq`, `hasMore`, `nextBeforeId`).
+  - `POST /api/matches/:id/chat` — Bearer `requireAuth` (`no-store`), strict `{text}` (`1..500` Unicode code points, preserves emoji/Hindi, blocks control chars except `\n`), rolling **5 attempts / 10 seconds per authenticated user** across tabs/tokens/matches (`429` + `Retry-After`), narrow deterministic abuse filter + real Groq structured-output LLM adapter (`openai/gpt-oss-20b`, English/Hindi/Hinglish), `422` for blocked content, fail-closed `503` when credentials/provider are unavailable. Accepted messages persist before broadcasting `{type:"chat",matchId,message}` over the existing WebSocket.
 - Over predictions & live leaderboard:
   - `POST /api/matches/:id/predictions` — Bearer auth (`no-store`), strict `{innings, over, bucket, expectedCycle?}` validation, `FOR UPDATE` row locking against simulator ticks, distinct `409` codes (`STALE_CYCLE`, `OVER_LOCKED`, `PREDICTIONS_CLOSED`, `INVALID_WINDOW`, `DUPLICATE_PREDICTION`).
   - `GET /api/matches/:id/leaderboard` — public `{matchId, cycle, asOfSeq, leaderboard:[{rank, userId, name, points}]}` with optional `?cycle=` history lookup, competition ranks (`1, 1, 3`), deterministic `userId` tie order, settled `0`-point entrants included, zero emails/pending picks exposed.
@@ -22,7 +29,7 @@ This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Auth
 - Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once the server starts (even if PostgreSQL becomes available after startup, with bounded backoff and no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
 - Mobile-first dark-stadium **Live Match Centre** (`client/src/features/match/`) showing the real `demo` match (`Deccan Comets vs Coastal Strikers`), visible `Simulated live` badge, sticky scoreboard, active crease sourced from snapshot refreshes, current over strip retaining extras, factual delivery feed, caught-up reconnect banner, stale/offline/retry/loading/empty states, polite coalesced screen-reader announcements, and reduced-motion support. Secondary **Account** and **Diagnostics** tabs stay mounted so tab switches never drop the WebSocket or in-memory auth session.
 
-No moderated chat or AI commentary/Ask features exist yet (Phase 06+).
+Phase 08 (final deployment verification & walkthrough) has not been started.
 
 ## Prerequisites
 
@@ -91,7 +98,9 @@ No moderated chat or AI commentary/Ask features exist yet (Phase 06+).
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
 | `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/asset 404s, non-upgrade `GET /ws` JSON 404, real WS upgrade open, match/balls APIs, and unauthenticated simulate `401`. |
 | `npm run test:ws-load` | Runs `scripts/ws-load-probe.mjs` (50 simultaneous raw `ws` clients × 30 consecutive live balls + 10-client reconnect mid-replay). Defaults to a self-hosted ephemeral local run on an isolated `krikbuzz_test` schema; pass `--url <baseUrl>` or `WS_LOAD_URL` for a staging target. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-05-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run test:ai-smoke` | Explicitly invoked low-volume live Groq moderation smoke (`scripts/moderation-smoke.mjs`: 1 benign + 1 abusive synthetic sample). Requires server-only `GROQ_API_KEY`; exits `2` cleanly if unconfigured. |
+| `npm run test:p7-ai-smoke` | Opt-in Phase 07 live Groq smoke (`scripts/phase07-ai-smoke.mjs`). Skips cleanly without `--live`; pass `--live` to run 3 synthetic commentary + 3 Ask intent calls. |
+| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-08-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
@@ -245,9 +254,40 @@ ws://127.0.0.1:3100/ws?matchId=demo&since=42
   - Started partial final overs settle on actual runs; never-started picks in the finished innings are marked `void` without touching valid innings 2 picks.
   - Standings derive from `SUM(points)` over `status = 'settled'` rows per cycle, sorted descending with deterministic `userId` tie order and shared competition ranks (`1, 1, 3`).
 
+## Fan Chat & AI Moderation Configuration (Server-Only)
+
+Configure these variables in your ignored local `.env` or host secret manager (never prefix with `VITE_` and never commit real keys):
+
+- `AI_PROVIDER=groq`
+- `AI_MODERATION_MODEL=openai/gpt-oss-20b` (Groq production model supporting `json_schema` strict structured outputs)
+- `GROQ_API_KEY=` (leave empty locally when running without live AI; moderation fails closed with HTTP `503 MODERATION_UNAVAILABLE` rather than faking approval)
+- `AI_MODERATION_TIMEOUT_MS=4000`
+- `AI_MODERATION_MAX_CONCURRENCY=4`
+- `CHAT_RATE_LIMIT_MAX=5` and `CHAT_RATE_LIMIT_WINDOW_MS=10000`
+- `AI_COMMENTARY_MODEL=openai/gpt-oss-20b`, `AI_COMMENTARY_TIMEOUT_MS=5000`, `AI_COMMENTARY_CACHE_VARIANTS=3`
+- `AI_ASK_MODEL=openai/gpt-oss-20b`, `AI_ASK_TIMEOUT_MS=5000`
+- `ASK_RATE_LIMIT_MAX=10` and `ASK_RATE_LIMIT_WINDOW_MS=60000`
+
+When `GROQ_API_KEY` is configured, verify live moderation and Phase 07 AI integrations with:
+
+```bash
+npm run build
+npm run test:ai-smoke
+node scripts/moderation-seven.mjs --live
+node scripts/phase07-ai-smoke.mjs --live
+```
+
+*Scaling note:* Single-instance rolling rate limits live in process memory. Before running multiple gateway instances, move the rolling limiter to atomic shared storage (e.g., Redis sorted sets / Lua script) alongside Redis Pub/Sub fan-out.
+
 ## Environment Variables
 
 See `.env.example` for the full list of names (`NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `DATABASE_URL`, `TEST_DATABASE_URL`, `DB_POOL_MAX`, `DB_CONNECT_TIMEOUT_MS`, `READY_TIMEOUT_MS`, `SESSION_TTL_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT_MAX`, `AUTH_LOGIN_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `WS_ALLOWED_ORIGINS`, `WS_MAX_BUFFERED_BYTES`, `WS_MAX_QUEUE_LENGTH`, `WS_HEARTBEAT_INTERVAL_MS`, `WS_REPAIR_INTERVAL_MS`, `WS_MAX_PAYLOAD_BYTES`, `VITE_DEV_PORT`, `API_PORT`). Never prefix database or secret variables with `VITE_`.
+
+## Deployment & Walkthrough
+
+- Production rehearsal runbook, environment variable names, TLS/WSS routing, backup/rollback, AI quota controls, and 100,000-fan scale-out architecture: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Timed 20-minute competition walkthrough script: [docs/walkthrough.md](docs/walkthrough.md).
+- Verification evidence by phase: `docs/evidence/phase-01.md` through `docs/evidence/phase-08.md`.
 
 ## Troubleshooting
 

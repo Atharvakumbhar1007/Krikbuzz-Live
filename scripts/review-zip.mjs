@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-05-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-08-Review.zip');
 
-// Explicit allowlist of reviewed Phase 01–05 files.
+// Explicit allowlist of reviewed Phase 01–08 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -18,11 +18,22 @@ const ALLOWLIST = [
   'client/index.html',
   'client/src/App.module.css',
   'client/src/App.tsx',
+  'client/src/features/ask/AskPanel.module.css',
+  'client/src/features/ask/AskPanel.tsx',
+  'client/src/features/ask/askClient.ts',
+  'client/src/features/ask/useAsk.ts',
   'client/src/features/auth/AuthContext.tsx',
   'client/src/features/auth/authContextValue.ts',
   'client/src/features/auth/AuthPanel.module.css',
   'client/src/features/auth/AuthPanel.tsx',
   'client/src/features/auth/authClient.ts',
+  'client/src/features/chat/ChatPanel.module.css',
+  'client/src/features/chat/ChatPanel.tsx',
+  'client/src/features/chat/chatClient.ts',
+  'client/src/features/chat/chatStore.ts',
+  'client/src/features/chat/useChat.ts',
+  'client/src/features/commentary/commentaryStore.ts',
+  'client/src/features/commentary/useCommentary.ts',
   'client/src/features/match/MatchCentre.module.css',
   'client/src/features/match/MatchCentre.tsx',
   'client/src/features/match/matchStore.ts',
@@ -35,35 +46,63 @@ const ALLOWLIST = [
   'client/src/healthClient.ts',
   'client/src/main.tsx',
   'compose.yaml',
+  'docs/DEPLOYMENT.md',
   'docs/PHASE_01.md',
   'docs/PHASE_02.md',
   'docs/PHASE_03.md',
   'docs/PHASE_04.md',
   'docs/PHASE_05.md',
+  'docs/PHASE_06.md',
+  'docs/PHASE_07.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
   'docs/evidence/phase-03.md',
   'docs/evidence/phase-04.md',
   'docs/evidence/phase-05.md',
+  'docs/evidence/phase-06.md',
+  'docs/evidence/phase-07.md',
+  'docs/evidence/phase-08.md',
+  'docs/walkthrough.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
   'migrations/002_sessions.sql',
   'migrations/003_match_engine.sql',
   'migrations/004_predictions.sql',
+  'migrations/005_chat.sql',
+  'migrations/006_commentary.sql',
   'package-lock.json',
   'package.json',
+  'railway.json',
   'scripts/dev.mjs',
+  'scripts/moderation-seven.mjs',
+  'scripts/moderation-smoke.mjs',
+  'scripts/phase07-ai-smoke.mjs',
   'scripts/review-zip.mjs',
   'scripts/smoke.mjs',
   'scripts/start.mjs',
   'scripts/ws-load-probe.mjs',
+  'server/ai/deterministicFilter.ts',
+  'server/ai/groqModeration.ts',
+  'server/ai/moderationService.ts',
+  'server/ai/types.ts',
   'server/app.ts',
+  'server/ask/groqIntent.ts',
+  'server/ask/intents.ts',
+  'server/ask/routes.ts',
+  'server/ask/service.ts',
   'server/auth/guards.ts',
   'server/auth/password.ts',
   'server/auth/rateLimit.ts',
   'server/auth/routes.ts',
   'server/auth/service.ts',
   'server/auth/session.ts',
+  'server/chat/limiter.ts',
+  'server/chat/routes.ts',
+  'server/chat/service.ts',
+  'server/commentary/provider.ts',
+  'server/commentary/routes.ts',
+  'server/commentary/validator.ts',
+  'server/commentary/worker.ts',
   'server/config.ts',
   'server/cricket/engine.ts',
   'server/cricket/rng.ts',
@@ -86,11 +125,15 @@ const ALLOWLIST = [
   'tests/contract/health.test.ts',
   'tests/contract/healthClient.test.ts',
   'tests/integration/auth.test.ts',
+  'tests/integration/chat.test.ts',
+  'tests/integration/commentaryAndAsk.test.ts',
   'tests/integration/db.test.ts',
   'tests/integration/matches.test.ts',
   'tests/integration/predictions.test.ts',
   'tests/integration/realtime.test.ts',
   'tests/integration/startupRecovery.test.ts',
+  'tests/unit/chatAndModeration.test.ts',
+  'tests/unit/commentaryAndAsk.test.ts',
   'tests/unit/cricket.test.ts',
   'tests/unit/predictionsAndStore.test.ts',
   'tests/unit/realtimeAndStore.test.ts',
@@ -195,6 +238,14 @@ function validateEnvExample(content) {
     if (!match[1].includes('replace_with_')) {
       throw new Error('.env.example must contain safe placeholder values only');
     }
+  }
+  const groqLine = /^GROQ_API_KEY=(.*)$/m.exec(content);
+  if (!groqLine) {
+    throw new Error('Expected GROQ_API_KEY empty placeholder in .env.example');
+  }
+  const groqVal = (groqLine[1] ?? '').trim();
+  if (groqVal.length > 0 && !groqVal.includes('replace_with_')) {
+    throw new Error('GROQ_API_KEY in .env.example must be empty or a safe placeholder');
   }
 }
 

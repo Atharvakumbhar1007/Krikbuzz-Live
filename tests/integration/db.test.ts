@@ -121,9 +121,11 @@ describe('PostgreSQL foundation integration tests', () => {
         '002_sessions.sql',
         '003_match_engine.sql',
         '004_predictions.sql',
+        '005_chat.sql',
+        '006_commentary.sql',
       ]);
       expect(firstRun.skipped).toEqual([]);
-      expect(firstRun.total).toBe(4);
+      expect(firstRun.total).toBe(6);
 
       const secondRun = await runMigrations({ client });
       expect(secondRun.applied).toEqual([]);
@@ -132,8 +134,10 @@ describe('PostgreSQL foundation integration tests', () => {
         '002_sessions.sql',
         '003_match_engine.sql',
         '004_predictions.sql',
+        '005_chat.sql',
+        '006_commentary.sql',
       ]);
-      expect(secondRun.total).toBe(4);
+      expect(secondRun.total).toBe(6);
 
       const inserted = await client.query<{
         id: string;
@@ -172,6 +176,8 @@ describe('PostgreSQL foundation integration tests', () => {
             { version: '002', filename: '002_sessions.sql' },
             { version: '003', filename: '003_match_engine.sql' },
             { version: '004', filename: '004_predictions.sql' },
+            { version: '005', filename: '005_chat.sql' },
+            { version: '006', filename: '006_commentary.sql' },
           ]);
         } finally {
           reconnectedClient.release();
@@ -335,6 +341,156 @@ describe('PostgreSQL foundation integration tests', () => {
           [userId],
         );
         expect(insertedPick.rows[0]?.status).toBe('pending');
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades an existing 004 user, ball, and prediction cleanly when applying 005_chat.sql and rerunning', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-upgrade-005-'));
+    try {
+      const { copyFile } = await import('node:fs/promises');
+      const migrationsRoot = path.resolve(process.cwd(), 'migrations');
+      for (const file of [
+        '001_foundation.sql',
+        '002_sessions.sql',
+        '003_match_engine.sql',
+        '004_predictions.sql',
+      ]) {
+        await copyFile(path.join(migrationsRoot, file), path.join(tempDir, file));
+      }
+
+      await withIsolatedSchema(pool, async (client) => {
+        const initial = await runMigrations({ client, migrationsDir: tempDir });
+        expect(initial.total).toBe(4);
+
+        const insertedUser = await client.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          ['p5fan@example.com', 'P5 Fan', 'argon2id-placeholder'],
+        );
+        const userId = insertedUser.rows[0]?.id;
+        expect(userId).toBeDefined();
+
+        await client.query(
+          `INSERT INTO predictions (match_id, user_id, cycle, innings, over_no, bucket)
+           VALUES ('demo', $1, 1, 1, 1, '6-10')`,
+          [userId],
+        );
+
+        await copyFile(
+          path.join(migrationsRoot, '005_chat.sql'),
+          path.join(tempDir, '005_chat.sql'),
+        );
+        const upgrade = await runMigrations({ client, migrationsDir: tempDir });
+        expect(upgrade.applied).toEqual(['005_chat.sql']);
+        expect(upgrade.total).toBe(5);
+
+        const rerun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(rerun.applied).toEqual([]);
+        expect(rerun.total).toBe(5);
+
+        const insertedChat = await client.query<{ id: string; text: string }>(
+          `INSERT INTO chat_messages (match_id, user_id, cycle, text)
+           VALUES ('demo', $1, 1, 'शानदार छक्का! 🏏')
+           RETURNING id::text AS id, text`,
+          [userId],
+        );
+        expect(insertedChat.rows[0]?.id).toBe('1');
+        expect(insertedChat.rows[0]?.text).toBe('शानदार छक्का! 🏏');
+
+        const predCount = await client.query<{ c: string }>(
+          'SELECT count(*)::text AS c FROM predictions WHERE user_id = $1',
+          [userId],
+        );
+        expect(predCount.rows[0]?.c).toBe('1');
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades an existing 005 user, ball, prediction, and chat message cleanly when applying 006_commentary.sql and rerunning', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-upgrade-006-'));
+    try {
+      const { copyFile } = await import('node:fs/promises');
+      const migrationsRoot = path.resolve(process.cwd(), 'migrations');
+      for (const file of [
+        '001_foundation.sql',
+        '002_sessions.sql',
+        '003_match_engine.sql',
+        '004_predictions.sql',
+        '005_chat.sql',
+      ]) {
+        await copyFile(path.join(migrationsRoot, file), path.join(tempDir, file));
+      }
+
+      await withIsolatedSchema(pool, async (client) => {
+        const initial = await runMigrations({ client, migrationsDir: tempDir });
+        expect(initial.total).toBe(5);
+
+        const insertedUser = await client.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          ['p6fan@example.com', 'P6 Fan', 'argon2id-placeholder'],
+        );
+        const userId = insertedUser.rows[0]?.id;
+        expect(userId).toBeDefined();
+
+        await client.query(
+          `INSERT INTO balls (
+             match_id, seq, cycle, innings, over_no, legal_index_before,
+             striker_id, non_striker_id, bowler_id, kind, bat_runs, extras,
+             is_legal, is_wicket, free_hit, dismissed_id, score_after, occurred_at
+           ) VALUES (
+             'demo', 1, 1, 1, 1, 0,
+             'dc-01', 'dc-02', 'cs-07', '6', 6, 0,
+             true, false, false, NULL,
+             '{"runs":6,"wickets":0,"legalBalls":1,"overs":"0.1","runRate":36}'::jsonb,
+             now()
+           )`,
+        );
+        await client.query("UPDATE matches SET last_seq = 1 WHERE id = 'demo'");
+        await client.query(
+          `INSERT INTO chat_messages (match_id, user_id, cycle, text)
+           VALUES ('demo', $1, 1, 'What a start!')`,
+          [userId],
+        );
+
+        await copyFile(
+          path.join(migrationsRoot, '006_commentary.sql'),
+          path.join(tempDir, '006_commentary.sql'),
+        );
+        const upgrade = await runMigrations({ client, migrationsDir: tempDir });
+        expect(upgrade.applied).toEqual(['006_commentary.sql']);
+        expect(upgrade.skipped).toEqual([
+          '001_foundation.sql',
+          '002_sessions.sql',
+          '003_match_engine.sql',
+          '004_predictions.sql',
+          '005_chat.sql',
+        ]);
+        expect(upgrade.total).toBe(6);
+
+        const rerun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(rerun.applied).toEqual([]);
+        expect(rerun.total).toBe(6);
+
+        const insertedJob = await client.query<{ status: string }>(
+          `INSERT INTO commentary (match_id, seq, status)
+           VALUES ('demo', 1, 'pending')
+           RETURNING status`,
+        );
+        expect(insertedJob.rows[0]?.status).toBe('pending');
+
+        const chatCount = await client.query<{ c: string }>(
+          'SELECT count(*)::text AS c FROM chat_messages WHERE user_id = $1',
+          [userId],
+        );
+        expect(chatCount.rows[0]?.c).toBe('1');
       });
     } finally {
       await rm(tempDir, { recursive: true, force: true });
