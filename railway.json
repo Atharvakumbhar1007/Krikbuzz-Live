@@ -4,8 +4,7 @@
     "buildCommand": "npm run build"
   },
   "deploy": {
-    "preDeployCommand": "node dist-server/server/db/migrate.js",
-    "startCommand": "npm start",
+    "startCommand": "node dist-server/server/db/migrate.js && exec npm start",
     "healthcheckPath": "/api/ready",
     "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",
