@@ -37,6 +37,20 @@ function assertSafeTestDatabaseUrl(raw: string | undefined): string {
       `Refusing to run integration tests against database "${dbName}". Database name must include "test".`,
     );
   }
+  if (process.env.DATABASE_URL) {
+    try {
+      const devUrl = new URL(process.env.DATABASE_URL);
+      const devKey = `${devUrl.hostname.toLowerCase()}:${devUrl.port || '5432'}/${decodeURIComponent(devUrl.pathname.replace(/^\/+/, '')).toLowerCase()}`;
+      const testKey = `${hostname}:${parsed.port || '5432'}/${dbName}`;
+      if (devKey === testKey) {
+        throw new Error('TEST_DATABASE_URL must be distinct from DATABASE_URL.');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('distinct from DATABASE_URL')) {
+        throw error;
+      }
+    }
+  }
   return validated;
 }
 
@@ -102,14 +116,14 @@ describe('PostgreSQL foundation integration tests', () => {
   it('applies fresh migrations, skips on rerun, and persists data after reconnect', async () => {
     await withIsolatedSchema(pool, async (client, schemaName) => {
       const firstRun = await runMigrations({ client });
-      expect(firstRun.applied).toEqual(['001_foundation.sql']);
+      expect(firstRun.applied).toEqual(['001_foundation.sql', '002_sessions.sql']);
       expect(firstRun.skipped).toEqual([]);
-      expect(firstRun.total).toBe(1);
+      expect(firstRun.total).toBe(2);
 
       const secondRun = await runMigrations({ client });
       expect(secondRun.applied).toEqual([]);
-      expect(secondRun.skipped).toEqual(['001_foundation.sql']);
-      expect(secondRun.total).toBe(1);
+      expect(secondRun.skipped).toEqual(['001_foundation.sql', '002_sessions.sql']);
+      expect(secondRun.total).toBe(2);
 
       const inserted = await client.query<{
         id: string;
@@ -141,9 +155,12 @@ describe('PostgreSQL foundation integration tests', () => {
           expect(found.rows).toEqual([{ email: 'fan.one@example.com', role: 'fan' }]);
 
           const ledger = await reconnectedClient.query<{ version: string; filename: string }>(
-            'SELECT version, filename FROM schema_migrations',
+            'SELECT version, filename FROM schema_migrations ORDER BY version ASC',
           );
-          expect(ledger.rows).toEqual([{ version: '001', filename: '001_foundation.sql' }]);
+          expect(ledger.rows).toEqual([
+            { version: '001', filename: '001_foundation.sql' },
+            { version: '002', filename: '002_sessions.sql' },
+          ]);
         } finally {
           reconnectedClient.release();
         }
@@ -151,6 +168,71 @@ describe('PostgreSQL foundation integration tests', () => {
         await reconnectPool.end();
       }
     });
+  });
+
+  it('upgrades an existing 001 user cleanly when applying 002_sessions.sql and rerunning', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-upgrade-'));
+    try {
+      const { copyFile } = await import('node:fs/promises');
+      const migrationsRoot = path.resolve(process.cwd(), 'migrations');
+      await copyFile(
+        path.join(migrationsRoot, '001_foundation.sql'),
+        path.join(tempDir, '001_foundation.sql'),
+      );
+
+      await withIsolatedSchema(pool, async (client) => {
+        const only001 = await runMigrations({ client, migrationsDir: tempDir });
+        expect(only001.applied).toEqual(['001_foundation.sql']);
+
+        const insertedUser = await client.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          ['existing.fan@example.com', 'Existing Fan', 'argon2id-upgrade-placeholder'],
+        );
+        const userId = insertedUser.rows[0]?.id;
+        expect(userId).toBeDefined();
+
+        // Now add 002_sessions.sql and upgrade.
+        await copyFile(
+          path.join(migrationsRoot, '002_sessions.sql'),
+          path.join(tempDir, '002_sessions.sql'),
+        );
+        const upgradeRun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(upgradeRun.applied).toEqual(['002_sessions.sql']);
+        expect(upgradeRun.skipped).toEqual(['001_foundation.sql']);
+        expect(upgradeRun.total).toBe(2);
+
+        // Confirm existing user still exists and can hold a cascading session.
+        const tokenDigest = randomBytes(32);
+        await client.query(
+          `INSERT INTO sessions (token_hash, user_id, expires_at)
+           VALUES ($1, $2, now() + interval '24 hours')`,
+          [tokenDigest, userId],
+        );
+
+        const rerun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(rerun.applied).toEqual([]);
+        expect(rerun.skipped).toEqual(['001_foundation.sql', '002_sessions.sql']);
+        expect(rerun.total).toBe(2);
+
+        const userCheck = await client.query<{ email: string; role: string }>(
+          'SELECT email, role FROM users WHERE id = $1',
+          [userId],
+        );
+        expect(userCheck.rows).toEqual([{ email: 'existing.fan@example.com', role: 'fan' }]);
+
+        // Verify cascading delete removes sessions when user is deleted.
+        await client.query('DELETE FROM users WHERE id = $1', [userId]);
+        const remainingSessions = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM sessions WHERE user_id = $1',
+          [userId],
+        );
+        expect(remainingSessions.rows[0]?.count).toBe('0');
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('rejects duplicate normalized email, unnormalized email, and invalid role', async () => {

@@ -3,6 +3,9 @@ import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import type { ErrorResponse, HealthResponse, ReadyResponse } from '../shared/contracts.js';
+import { createAuthGuards, type AuthGuards } from './auth/guards.js';
+import { registerAuthRoutes, type AuthRateLimiters } from './auth/routes.js';
+import type { AuthService } from './auth/service.js';
 
 export type DbReadinessCheck = () => Promise<boolean>;
 
@@ -12,6 +15,9 @@ export interface BuildAppOptions {
   readyTimeoutMs?: number;
   serveClient?: boolean;
   clientDistDir?: string;
+  authService?: AuthService;
+  authRateLimiters?: AuthRateLimiters;
+  extendRoutes?: (app: FastifyInstance, guards: AuthGuards) => void | Promise<void>;
   onClose?: () => Promise<void>;
 }
 
@@ -21,9 +27,14 @@ const LOGGER_REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'res.headers["set-cookie"]',
+  'req.body',
+  'body',
   '*.password',
   '*.passwordHash',
+  '*.password_hash',
   '*.token',
+  '*.tokenHash',
+  '*.token_hash',
   '*.authorization',
   '*.connectionString',
   '*.DATABASE_URL',
@@ -42,6 +53,10 @@ function isAssetPath(pathname: string): boolean {
   const lastSlash = pathname.lastIndexOf('/');
   const lastSegment = lastSlash === -1 ? pathname : pathname.slice(lastSlash + 1);
   return lastSegment.includes('.');
+}
+
+function isAuthPath(pathname: string): boolean {
+  return pathname === '/api/auth' || pathname.startsWith('/api/auth/');
 }
 
 async function runBoundedReadyCheck(
@@ -79,6 +94,9 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
             typeof options.logger === 'object' && options.logger !== null && 'level' in options.logger
               ? options.logger.level
               : 'info',
+          ...(typeof options.logger === 'object' && options.logger !== null && 'stream' in options.logger
+            ? { stream: options.logger.stream }
+            : {}),
           redact: {
             paths: LOGGER_REDACT_PATHS,
             censor: '[REDACTED]',
@@ -87,13 +105,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
 
   const app = Fastify({
     logger: loggerConfig,
+    // Do not trust arbitrary forwarding headers (e.g. X-Forwarded-For) for rate limiting.
+    trustProxy: false,
     bodyLimit: 1024 * 64,
   });
 
-  app.addHook('onSend', async (_request, reply, payload) => {
+  app.addHook('onSend', async (request, reply, payload) => {
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('X-Frame-Options', 'DENY');
+    if (isAuthPath(extractPathname(request.url))) {
+      reply.header('Cache-Control', 'no-store');
+    }
     return payload;
   });
 
@@ -124,6 +147,17 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     const body: ReadyResponse = { status: 'ready' };
     return reply.code(200).type('application/json; charset=utf-8').send(body);
   });
+
+  const authGuards = createAuthGuards(options.authService);
+  registerAuthRoutes(app, {
+    authService: options.authService,
+    guards: authGuards,
+    ...(options.authRateLimiters ? { rateLimiters: options.authRateLimiters } : {}),
+  });
+
+  if (options.extendRoutes) {
+    await options.extendRoutes(app, authGuards);
+  }
 
   const serveClient = options.serveClient === true;
   const clientDistDir = options.clientDistDir

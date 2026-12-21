@@ -1,11 +1,11 @@
 # Krikbuzz Live | Progress
 
-21 December 2026 · Planning complete. Local implementation has not been inspected. No build, tests, provider call, deployment or submission has been verified.
+21 December 2026 · Phase 01 independently reviewed and approved; Phase 02 authentication and RBAC implemented and locally verified (browser check unverified). See `docs/evidence/phase-01.md` and `docs/evidence/phase-02.md`.
 
 | Phase | Status | Evidence |
 |---|---|---|
-| 01 Foundation | Locally verified | Phase 01 corrections complete; all local checks incl. real PostgreSQL 17.12, `npm start`, smoke, and `review:zip` passed; see `docs/evidence/phase-01.md` (independent review recorded separately) |
-| 02 Authentication | Planned | None |
+| 01 Foundation | Reviewed (approved) | Corrected source passed independent typecheck, lint, 16 contract/client tests, 4 real PostgreSQL tests, build, smoke, and direct start; local archive verified (`38` files, `100389` bytes, exit `0`); see `docs/evidence/phase-01.md` |
+| 02 Authentication | Locally verified (browser unverified) | `002_sessions.sql`, Argon2id, sessions, RBAC guards, auth UI, 22 contract/unit + 10 real PostgreSQL integration tests, build, smoke, and `npm start` passed; interactive browser check unverified; see `docs/evidence/phase-02.md` |
 | 03 Cricket and simulator | Planned | None |
 | 04 Live delivery | Planned | None |
 | 05 Predictions | Planned | None |
@@ -83,10 +83,39 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
   - `node dist-server/server/db/migrate.js` → `0` (`applied=0 skipped=1 total=1`, no `tsx`)
   - `npm run smoke` → `0` (`http://127.0.0.1:58215`: `/api/health`, `/api/ready`, `/assets/index-DpudZqw6.js`, SPA `200`, missing API `404`, `/ws` `404`, missing asset `404`)
   - Direct `npm start` probe (`NODE_ENV=development PORT=3100`) → `0` (`/` `200` HTML, `/api/health` `200 {"status":"ok"}`, `/api/ready` `200 {"status":"ready"}`, `/api/does-not-exist` `404` JSON, `/assets/does-not-exist.js` `404` non-HTML)
-  - `npm run review:zip` → pending final run after doc updates (will be recorded in evidence & report)
+  - `npm run review:zip` → `0` (`Krikbuzz-Live-Phase-01-Review.zip`: `38` files, `100389` bytes, `SECURITY_CHECK=PASS`)
+- **Independent verification of corrected Phase 01 source (recorded separately from local run):** Passed independent `typecheck`, `lint`, `16` contract/client tests, `4` real PostgreSQL tests, production build, smoke, and direct `npm start` (reused dependencies from identical lockfile). Reviewed Phase 01 ZIP returned `404` for `/api/auth/signup` and `/api/auth/login`. Approved to begin Phase 02.
 - **Skipped / unverified locally:** Local automated browser check was not re-run in Attempt 2 (independent Architect review already verified 360px, 1366px, and retry). GitHub Actions CI run not observed (no push performed).
 - **Evidence location:** `docs/evidence/phase-01.md` and `Krikbuzz-Live-Phase-01-Review.zip`.
-- **Reviewer verdict:** Corrections complete; awaiting final Architect sign-off before Phase 02.
-- **Next step:** Review Phase 01 corrections and approve commit / Phase 02 start.
+- **Reviewer verdict:** Approved.
+- **Next step:** Proceed to Phase 02.
+
+### 2026-12-21 · Phase 02 · Attempt 1 · Status: locally verified (browser unverified)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), `krikbuzz_dev` and `krikbuzz_test` distinct and verified. Unrelated container `jobmarketiq-frontend` occupies `3000`/`5173`, so direct `npm start` used `PORT=3100`.
+- **Commit / diff state:** Uncommitted changes on `main` (base commit `fa42171`). No commit, push, deploy, or Phase 03 work.
+- **Changed / added paths:** `migrations/002_sessions.sql` (`001_foundation.sql` untouched), `shared/contracts.ts`, `server/config.ts`, `server/app.ts`, `server/main.ts`, `server/auth/{password,session,rateLimit,service,guards,routes}.ts`, `client/src/App.tsx`, `client/src/features/auth/{authClient.ts,AuthPanel.tsx,AuthPanel.module.css}`, `tests/contract/authValidation.test.ts`, `tests/integration/auth.test.ts`, `tests/integration/db.test.ts`, `scripts/review-zip.mjs`, `.env.example`, `package.json`, `package-lock.json`, `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `docs/PHASE_02.md`, `docs/evidence/phase-02.md`.
+- **Key decisions:** Selected `@node-rs/argon2@2.2.2` (`Argon2id`, `19456` KiB, `t=2`, `p=1`, `outputLen=32`) for prebuilt Windows + Linux N-API binaries; stored 32-byte SHA-256 token digests as `bytea` PK in `sessions` with `ON DELETE CASCADE`; enforced `trustProxy: false` and direct-IP rolling rate limits (`5` signup / `10` login per `15 min`); exposed `extendRoutes` on `buildApp` for test-only RBAC routes (no fake simulate handler in production); kept browser token strictly in memory.
+- **Commands and exit codes (local execution):**
+  - `npm install --no-audit --no-fund @node-rs/argon2@2.2.2` → `0` (`added 2 packages in 4s`)
+  - `npm ci --no-audit --no-fund` → `0` (`added 267 packages in 10s`)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings)
+  - `npm test -- --run` → `0` (`3` files passed, `22` tests passed: `health.test.ts` 10, `healthClient.test.ts` 6, `authValidation.test.ts` 6)
+  - `npm run db:migrate` (run 1) → `0` (`applied=1 skipped=1 total=2`, `Applied: 002_sessions.sql`)
+  - `npm run db:migrate` (run 2) → `0` (`applied=0 skipped=2 total=2`)
+  - `npm run test:integration` → `0` (`2` files passed, `10` tests passed against real PostgreSQL `17.12` + Argon2id: `auth.test.ts` 5, `db.test.ts` 5)
+  - `npm run build` → `0` (`dist/client` built in `218ms`; `dist-server` compiled)
+  - `node dist-server/server/db/migrate.js` → `0` (`applied=0 skipped=2 total=2`, no `tsx`)
+  - `npm run smoke` → `0` (`http://127.0.0.1:51408`)
+  - Direct `npm start` probe (`NODE_ENV=development PORT=3100`) → `0` (`/` `200` HTML, `/api/health` `200`, `/api/ready` `200`, `/api/auth/me` `401 no-store`, invalid `/api/auth/login` `400 no-store`, missing API `404`, missing asset `404`)
+  - Client storage / `dangerouslySetInnerHTML` grep → `0` (`0` matches in `client/src`)
+  - `npm run review:zip` → executed immediately after doc updates (`Krikbuzz-Live-Phase-02-Review.zip`)
+- **Unverified / skipped checks:**
+  - Interactive browser verification at `360px` and `1366px` (signup, login, error, logout): **unverified** — Chrome remote debugging not active (`DevToolsActivePort` absent). No screenshots captured.
+  - GitHub Actions CI run: **not observed** (no push performed).
+- **Evidence location:** `docs/evidence/phase-02.md` and `Krikbuzz-Live-Phase-02-Review.zip`.
+- **Reviewer verdict:** Review pending.
+- **Next step:** Review Phase 02 code and run interactive browser checks at `360px`/`1366px`, then approve commits and Phase 03 start.
 
 

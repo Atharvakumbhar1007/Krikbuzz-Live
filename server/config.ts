@@ -24,6 +24,10 @@ export interface AppConfig {
   readonly DB_POOL_MAX: number;
   readonly DB_CONNECT_TIMEOUT_MS: number;
   readonly READY_TIMEOUT_MS: number;
+  readonly SESSION_TTL_SECONDS: number;
+  readonly AUTH_SIGNUP_RATE_LIMIT_MAX: number;
+  readonly AUTH_LOGIN_RATE_LIMIT_MAX: number;
+  readonly AUTH_RATE_LIMIT_WINDOW_MS: number;
 }
 
 export function loadEnvFileIfPresent(envPath = path.resolve(process.cwd(), '.env')): void {
@@ -108,6 +112,38 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     10000,
     issues,
   );
+  const sessionTtlSeconds = parseStrictInt(
+    env.SESSION_TTL_SECONDS,
+    'SESSION_TTL_SECONDS',
+    86400,
+    60,
+    2592000,
+    issues,
+  );
+  const authSignupRateLimitMax = parseStrictInt(
+    env.AUTH_SIGNUP_RATE_LIMIT_MAX,
+    'AUTH_SIGNUP_RATE_LIMIT_MAX',
+    5,
+    1,
+    1000,
+    issues,
+  );
+  const authLoginRateLimitMax = parseStrictInt(
+    env.AUTH_LOGIN_RATE_LIMIT_MAX,
+    'AUTH_LOGIN_RATE_LIMIT_MAX',
+    10,
+    1,
+    1000,
+    issues,
+  );
+  const authRateLimitWindowMs = parseStrictInt(
+    env.AUTH_RATE_LIMIT_WINDOW_MS,
+    'AUTH_RATE_LIMIT_WINDOW_MS',
+    900000,
+    1000,
+    3600000,
+    issues,
+  );
 
   const rawHost = env.HOST;
   const host =
@@ -150,6 +186,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     DB_POOL_MAX: dbPoolMax,
     DB_CONNECT_TIMEOUT_MS: dbConnectTimeoutMs,
     READY_TIMEOUT_MS: readyTimeoutMs,
+    SESSION_TTL_SECONDS: sessionTtlSeconds,
+    AUTH_SIGNUP_RATE_LIMIT_MAX: authSignupRateLimitMax,
+    AUTH_LOGIN_RATE_LIMIT_MAX: authLoginRateLimitMax,
+    AUTH_RATE_LIMIT_WINDOW_MS: authRateLimitWindowMs,
   };
 
   if (databaseUrl !== undefined) {

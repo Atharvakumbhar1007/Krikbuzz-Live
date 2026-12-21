@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthPanel } from './features/auth/AuthPanel';
 import {
   createHealthChecker,
   type ConnectionState,
@@ -93,7 +94,7 @@ export function App() {
           </svg>
           <div>
             <p className={styles.wordmark}>Krikbuzz Live</p>
-            <p className={styles.edition}>Foundation Diagnostic · Phase 01</p>
+            <p className={styles.edition}>Foundation &amp; Auth · Phase 02</p>
           </div>
         </div>
       </header>
@@ -162,13 +163,15 @@ export function App() {
           )}
         </section>
 
+        <AuthPanel />
+
         <section className={styles.notePanel} aria-labelledby="scope-heading">
           <h2 id="scope-heading" className={styles.noteHeading}>
-            Current Phase 01 scope
+            Current Phase 02 scope
           </h2>
           <p className={styles.noteText}>
-            Only the liveness endpoint, database readiness check, and PostgreSQL foundation schema
-            are active. No match scorecard or simulated deliveries are shown yet.
+            API liveness, database readiness, and fan/admin authentication are active. Live match
+            scoring, simulation, chat, predictions, and AI features arrive in later phases.
           </p>
         </section>
       </main>

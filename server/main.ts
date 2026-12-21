@@ -2,6 +2,8 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from './app.js';
+import { createDefaultAuthRateLimiters } from './auth/routes.js';
+import { createAuthService } from './auth/service.js';
 import { ConfigError, loadConfig, loadEnvFileIfPresent } from './config.js';
 import { checkDatabaseReady, createPool } from './db/pool.js';
 
@@ -34,11 +36,26 @@ async function main(): Promise<void> {
       })
     : undefined;
 
+  const authService = pool
+    ? createAuthService({
+        pool,
+        sessionTtlMs: config.SESSION_TTL_SECONDS * 1000,
+      })
+    : undefined;
+
+  const authRateLimiters = createDefaultAuthRateLimiters({
+    signupMax: config.AUTH_SIGNUP_RATE_LIMIT_MAX,
+    loginMax: config.AUTH_LOGIN_RATE_LIMIT_MAX,
+    windowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
+  });
+
   const app = await buildApp({
     logger: { level: config.LOG_LEVEL },
     readyTimeoutMs: config.READY_TIMEOUT_MS,
     serveClient: config.NODE_ENV === 'production',
     clientDistDir: resolveClientDistDir(),
+    ...(authService ? { authService } : {}),
+    authRateLimiters,
     checkReady: pool
       ? async () => checkDatabaseReady(pool, config.READY_TIMEOUT_MS)
       : async () => false,

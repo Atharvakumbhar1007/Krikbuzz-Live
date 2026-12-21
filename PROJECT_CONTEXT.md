@@ -170,3 +170,28 @@ Key Phase 01 decisions:
 - `npm run review:zip` (`scripts/review-zip.mjs`) builds and verifies `Krikbuzz-Live-Phase-01-Review.zip` from an explicit allowlist, validates `.env.example` placeholders, scans against local `.env` secrets and secret patterns without printing values, and verifies the resulting archive entries strictly match the allowlist.
 - Status after Phase 01 corrections (21 Dec 2026): **locally verified** on PostgreSQL `17.12` (Docker Desktop Linux engine running). Independent Principal Architect review results are recorded separately in `PROGRESS.md` and `docs/evidence/phase-01.md`.
 
+## 12. Phase 02 implementation notes (21 December 2026)
+
+Added dependency:
+
+- `@node-rs/argon2` `2.2.2` (prebuilt N-API binaries for Windows x64 and Linux x64/arm64; zero `node-gyp` C++ toolchain required). Configured with `algorithm: 2` (`Argon2id`), `version: 1` (`v19`), `memoryCost: 19456` (19 MiB), `timeCost: 2`, `parallelism: 1`, `outputLen: 32`, random salt per password. Uses numeric literals for `isolatedModules` compatibility.
+
+Schema and layout additions (preserving `migrations/001_foundation.sql` untouched):
+
+- `migrations/002_sessions.sql`: `sessions` table with `token_hash bytea PRIMARY KEY` (32-byte SHA-256 check), `user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE`, `created_at timestamptz`, `expires_at timestamptz` (`expires_at > created_at`), nullable `revoked_at timestamptz` (`revoked_at >= created_at`), indexed on `user_id` and `expires_at`.
+- `shared/contracts.ts`: strict Zod DTOs for `signupRequestSchema`, `loginRequestSchema`, `publicUserSchema`, `authSuccessResponseSchema`, `meResponseSchema`, and `userRoleSchema`. Email is trimmed and lowercased; name is trimmed `1..100`; password whitespace is preserved (`8..128` signup, `1..128` login); unexpected fields including `role` are rejected.
+- `server/auth/`: `password.ts`, `session.ts`, `rateLimit.ts`, `service.ts`, `guards.ts`, `routes.ts`.
+- `client/src/features/auth/`: `authClient.ts`, `AuthPanel.tsx`, `AuthPanel.module.css` (in-memory token only; zero `localStorage`, `sessionStorage`, cookies, or URLs; refresh signs out).
+- Tests: `tests/contract/authValidation.test.ts` (6 tests), `tests/integration/auth.test.ts` (5 real PostgreSQL + Argon2id tests), updated `tests/integration/db.test.ts` (5 tests incl. `001` → `002` user upgrade and cascading delete).
+- `scripts/review-zip.mjs`: updated explicit allowlist (52 files) and output archive name `Krikbuzz-Live-Phase-02-Review.zip`.
+
+Key Phase 02 decisions:
+
+- Session lifetime defaults to `24` hours (`SESSION_TTL_SECONDS=86400`); opaque bearer tokens are 32 random bytes encoded as 43-char unpadded base64url, stored strictly as 32-byte SHA-256 `bytea` digests.
+- Signup hashes with Argon2id before opening a transaction, inserts `users` (default `'fan'`) and `sessions` atomically on one client, rolls back on failure, and maps `users_email_key` (`23505`) to `409 EMAIL_EXISTS`.
+- Login verifies against a cached valid Argon2id dummy hash when the email is absent and returns identical generic `401 INVALID_CREDENTIALS`.
+- Rolling in-memory rate limits run before hashing on direct socket IP (`trustProxy: false`): defaults `5` signups and `10` logins per `15` minutes (`900000` ms), returning `429` with `Retry-After` and bounded map eviction (`10000` keys).
+- `requireAuth` and `requireAdmin` always parse `Authorization: Bearer <token>` only and join `users` to enforce the current DB role immediately. Test-only protected routes are mounted in integration tests via `buildApp`'s `extendRoutes` hook; no fake simulate endpoint exists in production.
+- All `/api/auth/*` responses include `Cache-Control: no-store` (via route responses and `server/app.ts` `onSend` hook). Logger redacts `req.body`, `body`, `passwordHash`, `password_hash`, `tokenHash`, `token_hash`, `authorization`, `cookie`, `token`, and DB URLs.
+- Local admin provisioning is out-of-band SQL only (documented in `README.md`); no hardcoded admin, public promotion endpoint, or automatic promotion.
+

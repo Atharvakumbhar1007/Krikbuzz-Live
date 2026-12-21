@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-01-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-02-Review.zip');
 
-// Explicit allowlist of reviewed Phase 01 files.
+// Explicit allowlist of reviewed Phase 01 + Phase 02 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -18,13 +18,19 @@ const ALLOWLIST = [
   'client/index.html',
   'client/src/App.module.css',
   'client/src/App.tsx',
+  'client/src/features/auth/AuthPanel.module.css',
+  'client/src/features/auth/AuthPanel.tsx',
+  'client/src/features/auth/authClient.ts',
   'client/src/healthClient.ts',
   'client/src/main.tsx',
   'compose.yaml',
   'docs/PHASE_01.md',
+  'docs/PHASE_02.md',
   'docs/evidence/phase-01.md',
+  'docs/evidence/phase-02.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
+  'migrations/002_sessions.sql',
   'package-lock.json',
   'package.json',
   'scripts/dev.mjs',
@@ -32,13 +38,21 @@ const ALLOWLIST = [
   'scripts/smoke.mjs',
   'scripts/start.mjs',
   'server/app.ts',
+  'server/auth/guards.ts',
+  'server/auth/password.ts',
+  'server/auth/rateLimit.ts',
+  'server/auth/routes.ts',
+  'server/auth/service.ts',
+  'server/auth/session.ts',
   'server/config.ts',
   'server/db/migrate.ts',
   'server/db/pool.ts',
   'server/main.ts',
   'shared/contracts.ts',
+  'tests/contract/authValidation.test.ts',
   'tests/contract/health.test.ts',
   'tests/contract/healthClient.test.ts',
+  'tests/integration/auth.test.ts',
   'tests/integration/db.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',
