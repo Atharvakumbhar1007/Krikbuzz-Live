@@ -52,7 +52,7 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Run contract tests
+      - name: Run unit and contract tests
         run: npm test -- --run
 
       - name: Run migrations twice against dev database

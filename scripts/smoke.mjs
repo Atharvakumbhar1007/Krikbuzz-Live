@@ -186,8 +186,36 @@ async function run() {
     const missingAssetCt = missingAssetRes.headers.get('content-type') ?? '';
     assert.ok(!missingAssetCt.includes('text/html'), 'Missing asset must not return HTML');
 
+    // 9. Match REST endpoints & admin protection
+    const matchesRes = await fetch(`${baseUrl}/api/matches`);
+    assert.equal(matchesRes.status, 200, 'Expected /api/matches status 200');
+    assert.match(matchesRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const matchesBody = await matchesRes.json();
+    assert.ok(Array.isArray(matchesBody.matches), 'Expected matches array');
+    const demo = matchesBody.matches.find((m) => m.id === 'demo');
+    assert.ok(demo, 'Expected demo match in /api/matches');
+
+    const ballsRes = await fetch(`${baseUrl}/api/matches/demo/balls?since=0`);
+    assert.equal(ballsRes.status, 200, 'Expected /api/matches/demo/balls status 200');
+    assert.match(ballsRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const ballsBody = await ballsRes.json();
+    assert.ok(Array.isArray(ballsBody.balls), 'Expected balls array');
+
+    const invalidCursorRes = await fetch(`${baseUrl}/api/matches/demo/balls?since=-1`);
+    assert.equal(invalidCursorRes.status, 400, 'Expected invalid since cursor status 400');
+    assert.match(invalidCursorRes.headers.get('content-type') ?? '', /^application\/json\b/);
+
+    const unknownMatchRes = await fetch(`${baseUrl}/api/matches/unknown-match/balls`);
+    assert.equal(unknownMatchRes.status, 404, 'Expected unknown match status 404');
+    assert.match(unknownMatchRes.headers.get('content-type') ?? '', /^application\/json\b/);
+
+    const unauthSimulateRes = await fetch(`${baseUrl}/api/matches/demo/simulate`, {
+      method: 'POST',
+    });
+    assert.equal(unauthSimulateRes.status, 401, 'Expected unauthenticated simulate status 401');
+
     process.stdout.write(
-      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404, missingAsset=404\n`,
+      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404, missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401\n`,
     );
   } catch (error) {
     if (stderrBuffer.trim().length > 0) {

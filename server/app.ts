@@ -6,6 +6,9 @@ import type { ErrorResponse, HealthResponse, ReadyResponse } from '../shared/con
 import { createAuthGuards, type AuthGuards } from './auth/guards.js';
 import { registerAuthRoutes, type AuthRateLimiters } from './auth/routes.js';
 import type { AuthService } from './auth/service.js';
+import { registerMatchRoutes } from './matches/routes.js';
+import type { MatchScheduler } from './matches/scheduler.js';
+import type { MatchService } from './matches/service.js';
 
 export type DbReadinessCheck = () => Promise<boolean>;
 
@@ -17,6 +20,9 @@ export interface BuildAppOptions {
   clientDistDir?: string;
   authService?: AuthService;
   authRateLimiters?: AuthRateLimiters;
+  matchService?: MatchService;
+  matchScheduler?: MatchScheduler;
+  ballPageSize?: number;
   extendRoutes?: (app: FastifyInstance, guards: AuthGuards) => void | Promise<void>;
   onClose?: () => Promise<void>;
 }
@@ -153,6 +159,13 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     authService: options.authService,
     guards: authGuards,
     ...(options.authRateLimiters ? { rateLimiters: options.authRateLimiters } : {}),
+  });
+
+  registerMatchRoutes(app, {
+    matchService: options.matchService,
+    scheduler: options.matchScheduler,
+    guards: authGuards,
+    ...(options.ballPageSize !== undefined ? { ballPageSize: options.ballPageSize } : {}),
   });
 
   if (options.extendRoutes) {

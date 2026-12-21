@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-02-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-03-Review.zip');
 
-// Explicit allowlist of reviewed Phase 01 + Phase 02 files.
+// Explicit allowlist of reviewed Phase 01 + 02 + 03 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -26,11 +26,14 @@ const ALLOWLIST = [
   'compose.yaml',
   'docs/PHASE_01.md',
   'docs/PHASE_02.md',
+  'docs/PHASE_03.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
+  'docs/evidence/phase-03.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
   'migrations/002_sessions.sql',
+  'migrations/003_match_engine.sql',
   'package-lock.json',
   'package.json',
   'scripts/dev.mjs',
@@ -45,15 +48,24 @@ const ALLOWLIST = [
   'server/auth/service.ts',
   'server/auth/session.ts',
   'server/config.ts',
+  'server/cricket/engine.ts',
+  'server/cricket/rng.ts',
+  'server/cricket/teams.ts',
   'server/db/migrate.ts',
   'server/db/pool.ts',
   'server/main.ts',
+  'server/matches/routes.ts',
+  'server/matches/scheduler.ts',
+  'server/matches/service.ts',
   'shared/contracts.ts',
+  'shared/cricket.ts',
   'tests/contract/authValidation.test.ts',
   'tests/contract/health.test.ts',
   'tests/contract/healthClient.test.ts',
   'tests/integration/auth.test.ts',
   'tests/integration/db.test.ts',
+  'tests/integration/matches.test.ts',
+  'tests/unit/cricket.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',
   'tsconfig.tests.json',

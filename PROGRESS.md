@@ -1,12 +1,12 @@
 # Krikbuzz Live | Progress
 
-21 December 2026 · Phase 01 independently reviewed and approved; Phase 02 authentication and RBAC implemented and locally verified (browser check unverified). See `docs/evidence/phase-01.md` and `docs/evidence/phase-02.md`.
+21 December 2026 · Phases 01 and 02 independently reviewed and approved; Phase 03 persistent cricket simulator and match APIs implemented and locally verified (awaiting review). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, and `docs/evidence/phase-03.md`.
 
 | Phase | Status | Evidence |
 |---|---|---|
 | 01 Foundation | Reviewed (approved) | Corrected source passed independent typecheck, lint, 16 contract/client tests, 4 real PostgreSQL tests, build, smoke, and direct start; local archive verified (`38` files, `100389` bytes, exit `0`); see `docs/evidence/phase-01.md` |
-| 02 Authentication | Locally verified (browser unverified) | `002_sessions.sql`, Argon2id, sessions, RBAC guards, auth UI, 22 contract/unit + 10 real PostgreSQL integration tests, build, smoke, and `npm start` passed; interactive browser check unverified; see `docs/evidence/phase-02.md` |
-| 03 Cricket and simulator | Planned | None |
+| 02 Authentication | Reviewed (approved) | Independently verified on 21 Dec 2026 (22 unit/contract, 10 real PG 17.12 tests, build, compiled migrate, smoke, review ZIP, Chromium 360px/1366px auth flows with no overflow); see `docs/evidence/phase-02.md` |
+| 03 Cricket and simulator | Locally verified (awaiting review) | `003_match_engine.sql`, pure scoring engine, `FOR UPDATE` tick tx, lifecycle scheduler, match/balls/simulate APIs, 30 unit/contract + 16 real PG integration tests, 14-ball zero-viewer cadence probe (`max=2513ms`, `0` gaps/dups), restart continuity & live `401/403/200`; see `docs/evidence/phase-03.md` |
 | 04 Live delivery | Planned | None |
 | 05 Predictions | Planned | None |
 | 06 Moderated chat | Planned | None |
@@ -110,12 +110,35 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
   - `npm run smoke` → `0` (`http://127.0.0.1:51408`)
   - Direct `npm start` probe (`NODE_ENV=development PORT=3100`) → `0` (`/` `200` HTML, `/api/health` `200`, `/api/ready` `200`, `/api/auth/me` `401 no-store`, invalid `/api/auth/login` `400 no-store`, missing API `404`, missing asset `404`)
   - Client storage / `dangerouslySetInnerHTML` grep → `0` (`0` matches in `client/src`)
-  - `npm run review:zip` → executed immediately after doc updates (`Krikbuzz-Live-Phase-02-Review.zip`)
-- **Unverified / skipped checks:**
-  - Interactive browser verification at `360px` and `1366px` (signup, login, error, logout): **unverified** — Chrome remote debugging not active (`DevToolsActivePort` absent). No screenshots captured.
-  - GitHub Actions CI run: **not observed** (no push performed).
+  - `npm run review:zip` → `0` (`Krikbuzz-Live-Phase-02-Review.zip`: `52` files, `136189` bytes, `SECURITY_CHECK=PASS`)
+- **Independent review of Phase 02 (21 Dec 2026, recorded separately from local run):** Reviewer installed locked dependencies with lifecycle scripts disabled. Typecheck, lint, `22` unit/contract and `10` real PostgreSQL `17.12` integration tests, production build, compiled migration rerun, production smoke, and review ZIP generation passed. Reviewer started the compiled app and exercised signup `201`, logout `204`, incorrect password `401`, login `200`, and logout `204` in Chromium at widths `360` and `1366` with no horizontal overflow. The admin check used a test route; Phase 03 connects `requireAdmin` to the real simulator route.
+- **Unverified / skipped locally:** Interactive browser verification at `360px` and `1366px` was not run locally in Phase 02 (covered by independent review above). GitHub Actions CI run not observed (no push performed).
 - **Evidence location:** `docs/evidence/phase-02.md` and `Krikbuzz-Live-Phase-02-Review.zip`.
-- **Reviewer verdict:** Review pending.
-- **Next step:** Review Phase 02 code and run interactive browser checks at `360px`/`1366px`, then approve commits and Phase 03 start.
+- **Reviewer verdict:** Approved.
+- **Next step:** Proceed to Phase 03.
+
+### 2026-12-21 · Phase 03 · Attempt 1 · Status: locally verified (awaiting review)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), distinct `krikbuzz_dev` and `krikbuzz_test`. Unrelated container `jobmarketiq-frontend` occupies `3000`/`5173`, so live `npm start` cadence probe used `PORT=3100`.
+- **Commit / diff state:** Uncommitted Phase 03 changes on `main`. No commit, push, deploy, or Phase 04 work.
+- **Changed / added paths:** `shared/cricket.ts`, `shared/contracts.ts`, `server/cricket/{teams,rng,engine}.ts`, `migrations/003_match_engine.sql` (`001` and `002` untouched), `server/matches/{service,scheduler,routes}.ts`, `server/app.ts`, `server/main.ts`, `vitest.config.ts`, `scripts/smoke.mjs`, `scripts/review-zip.mjs`, `.github/workflows/ci.yml`, `tests/unit/cricket.test.ts`, `tests/integration/db.test.ts`, `tests/integration/matches.test.ts`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `README.md`, `docs/PHASE_03.md`, `docs/evidence/phase-03.md`.
+- **Commands and exit codes (final run):**
+  - `npm ci --no-audit --no-fund` → `0` (`added 267 packages in 14s`)
+  - `npm run db:migrate` (run 1) → `0` (`applied=1 skipped=2 total=3`, `Applied: 003_match_engine.sql`)
+  - `npm run db:migrate` (run 2) → `0` (`applied=0 skipped=3 total=3`)
+  - `node dist-server/server/db/migrate.js` → `0` (`applied=0 skipped=3 total=3`, no `tsx`)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings; after fixing 9 initial lint issues in `service.ts` and tests)
+  - `npm test -- --run` → `0` (`4` files passed, `30` tests passed: `cricket.test.ts` 8, `health.test.ts` 10, `healthClient.test.ts` 6, `authValidation.test.ts` 6)
+  - `npm run test:integration` → `0` (`3` files passed, `16` tests passed: `auth.test.ts` 5, `matches.test.ts` 5, `db.test.ts` 6)
+  - `npm run build` → `0` (`dist/client` built in `363ms`; `dist-server` compiled)
+  - `npm run smoke` → `0` (`http://127.0.0.1:51532`: health, ready, asset, SPA, 404s, `/api/matches=200(demo seq=2)`, `/api/matches/demo/balls=200(2)`, unauth `simulate=401`)
+  - Live zero-viewer cadence + restart + RBAC probe (`npm start`, `PORT=3100`, isolated `krikbuzz_test` schema) → `0` (`14` balls, `0` gaps/duplicates, steady-state intervals `2446..2513ms`, `max=2513ms`, initial overdue catch-up `1306ms`; restart after `5051ms` downtime continued cleanly at `seq=15,16,17` with post-restart intervals `[2513,2548]ms`; live RBAC `unauth=401 fan=403 admin=200(alreadyRunning=true)`)
+  - `npm run review:zip` → generated & verified after doc updates (`Krikbuzz-Live-Phase-03-Review.zip`)
+- **Defects found & fixed in Attempt 1:** Fixed `no-useless-assignment` in `server/matches/service.ts` and 8 `@typescript-eslint/no-non-null-assertion` errors in `tests/unit/cricket.test.ts` and `tests/integration/matches.test.ts`; reran full check suite cleanly.
+- **Unverified / skipped:** GitHub Actions CI run not observed (no push performed). WebSocket fan-out latency is Phase 04 scope (not certified here).
+- **Evidence location:** `docs/evidence/phase-03.md` and `Krikbuzz-Live-Phase-03-Review.zip`.
+- **Reviewer verdict:** Awaiting review.
+- **Next step:** Review Phase 03 code and evidence before starting Phase 04.
 
 

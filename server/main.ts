@@ -6,6 +6,8 @@ import { createDefaultAuthRateLimiters } from './auth/routes.js';
 import { createAuthService } from './auth/service.js';
 import { ConfigError, loadConfig, loadEnvFileIfPresent } from './config.js';
 import { checkDatabaseReady, createPool } from './db/pool.js';
+import { createMatchScheduler } from './matches/scheduler.js';
+import { createMatchService } from './matches/service.js';
 
 function resolveClientDistDir(): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -49,6 +51,31 @@ async function main(): Promise<void> {
     windowMs: config.AUTH_RATE_LIMIT_WINDOW_MS,
   });
 
+  const matchService = pool
+    ? createMatchService({
+        pool,
+        onPostCommitError: (error) => {
+          const name = error instanceof Error ? error.name : 'UnknownError';
+          process.stderr.write(`Post-commit delivery callback failed (${name})\n`);
+        },
+      })
+    : undefined;
+
+  const matchScheduler = matchService
+    ? createMatchScheduler({
+        matchService,
+        onError: (error, retryDelayMs) => {
+          const name = error instanceof Error ? error.name : 'UnknownError';
+          const code =
+            typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+              ? error.code
+              : undefined;
+          const suffix = code ? ` code=${code}` : '';
+          process.stderr.write(`Simulator tick failed (${name}${suffix}); retrying in ${retryDelayMs}ms\n`);
+        },
+      })
+    : undefined;
+
   const app = await buildApp({
     logger: { level: config.LOG_LEVEL },
     readyTimeoutMs: config.READY_TIMEOUT_MS,
@@ -56,10 +83,15 @@ async function main(): Promise<void> {
     clientDistDir: resolveClientDistDir(),
     ...(authService ? { authService } : {}),
     authRateLimiters,
+    ...(matchService ? { matchService } : {}),
+    ...(matchScheduler ? { matchScheduler } : {}),
     checkReady: pool
       ? async () => checkDatabaseReady(pool, config.READY_TIMEOUT_MS)
       : async () => false,
     onClose: async () => {
+      if (matchScheduler) {
+        await matchScheduler.stop();
+      }
       if (pool) {
         await pool.end();
       }
@@ -99,6 +131,16 @@ async function main(): Promise<void> {
     host: config.HOST,
     port: config.PORT,
   });
+
+  if (pool && matchScheduler) {
+    const dbReady = await checkDatabaseReady(pool, config.READY_TIMEOUT_MS);
+    if (dbReady) {
+      matchScheduler.start();
+      app.log.info('Match simulator scheduler started');
+    } else {
+      app.log.warn('Database not ready at startup; simulator scheduler not started automatically');
+    }
+  }
 }
 
 main().catch((error: unknown) => {

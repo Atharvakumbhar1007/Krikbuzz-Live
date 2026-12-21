@@ -2,23 +2,21 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)** and **Phase 02 (Authentication and Roles)**: a typed React + Vite frontend and Fastify + PostgreSQL backend with health/readiness endpoints, transactional numbered SQL migrations (`001_foundation.sql`, `002_sessions.sql`), Argon2id password hashing, opaque server-side sessions, role-based guards, and accessible login/signup UI.
+This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, and **Phase 03 (Persistent Cricket Simulator and Match APIs)**.
 
-## What exists in Phases 01–02
+## What exists in Phases 01–03
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
-- `POST /api/auth/signup` — creates a `'fan'` user and session atomically (`201`, `{token,user}`). Rejects unexpected fields including `role` (`400`), preserves password whitespace (`8–128` chars), returns `409` on duplicate normalized email (including concurrent requests).
-- `POST /api/auth/login` — verifies password with Argon2id (using a cached valid dummy hash for absent emails) and issues a fresh independent session (`200`, `{token,user}`), or generic `401` on failure.
-- `GET /api/auth/me` — returns `{user}` for a valid non-revoked, unexpired `Authorization: Bearer <token>` session (`401` otherwise). Loads current `role` from PostgreSQL on every request.
-- `POST /api/auth/logout` — revokes only the presented session (`204`).
-- Reusable `requireAuth` and `requireAdmin` Fastify guards (tested against test-only routes; no fake simulate endpoint in production).
-- Unknown `/api/*`, `/ws`, and missing static assets return non-HTML 404 responses; valid SPA routes fall back to built `index.html` in production.
-- Numbered SQL migration runner (`server/db/migrate.ts`) with advisory locking, SHA-256 checksum verification, per-migration transactions, and `schema_migrations` ledger.
-- Migrations: `001_foundation.sql` (`users`) and `002_sessions.sql` (`sessions` storing 32-byte SHA-256 `token_hash` digests with `ON DELETE CASCADE`, `user_id` and `expires_at` indexes, sane expiry checks).
-- Mobile-first UI with the live `GET /api/health` diagnostic and accessible **Sign in / Create account** forms. Session tokens are held **in memory only** — refreshing the browser signs the user out.
+- Auth APIs: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout` (Argon2id, 32-byte SHA-256 session digests, 24h TTL, `Cache-Control: no-store`, direct-IP rate limits, reusable `requireAuth`/`requireAdmin`).
+- `GET /api/matches` — returns `{matches:[...]}` containing `demo` (`Deccan Comets vs Coastal Strikers`), teams, cycle, innings, `lastSeq`, score, active batters/bowler, target when chasing, and scheduling metadata from a single coherent row.
+- `GET /api/matches/:id/balls?since=42` — streams `{balls:[...]}` strictly ascending where `seq > since` through a fixed high-water mark `H` using indexed keyset pagination, backpressure handling, and disconnect cleanup. Defaults `since` to `0`, returns `{"balls":[]}` when `since === H`, rejects invalid/repeated/negative/fractional/unsafe/future cursors with `400`, and returns `404` for unknown matches.
+- `POST /api/matches/:id/simulate` — protected by real `requireAdmin` (`401` unauthenticated, `403` fan, `404` unknown match, `200` idempotent start for `demo` without forcing deliveries or resetting history).
+- Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), and `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed).
+- Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once DB readiness passes at startup (no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
+- Mobile-first UI with the live `GET /api/health` diagnostic and accessible **Sign in / Create account** forms (in-memory session tokens; refresh signs out).
 
-No match simulation, scores, WebSockets, predictions, chat, or AI features exist yet.
+No WebSockets, live scoreboard UI, predictions, chat, or AI features exist yet.
 
 ## Prerequisites
 
@@ -80,13 +78,13 @@ No match simulation, scores, WebSockets, predictions, chat, or AI features exist
 | `npm run dev` | Starts Fastify API (`tsx watch`) and Vite dev server (proxies `/api` and reserves `/ws` with `ws: true`). |
 | `npm run typecheck` | Runs strict TypeScript checks across client, server, and tests. |
 | `npm run lint` | Runs ESLint across TypeScript, React, and `.mjs` scripts. |
-| `npm test -- --run` | Runs contract tests (`tests/contract/**`) with Fastify inject (no DB required). |
+| `npm test -- --run` | Runs pure unit tests (`tests/unit/**`) and contract tests (`tests/contract/**`) with Fastify inject (no DB required). |
 | `npm run test:integration` | Runs real PostgreSQL integration tests (`tests/integration/**`) using `TEST_DATABASE_URL` only in isolated random schemas. |
 | `npm run db:migrate` | Runs pending numbered SQL migrations using `DATABASE_URL`. |
 | `npm run build` | Builds Vite client into `dist/client` and compiles server into `dist-server/`. |
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
 | `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/WS/asset 404s. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-02-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-03-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
@@ -117,6 +115,86 @@ curl -i http://127.0.0.1:3000/api/health
 curl -i http://127.0.0.1:3000/api/ready
 # HTTP/1.1 200 OK (when PostgreSQL is reachable)
 # {"status":"ready"}
+```
+
+## Cricket Simulation & Match APIs
+
+- **Teams & format:** Fictional T20 (`20` overs / `120` legal balls or `10` wickets per innings) between **Deccan Comets** (`dc-01..dc-11`) and **Coastal Strikers** (`cs-01..cs-11`), with 5 designated bowlers per side (positions 7–11, max 4 overs each, no consecutive overs).
+- **Outcomes:** `dot`, `1`, `2`, `3`, `4`, `6`, `bowled`, `wide` (`+1` extra, illegal), `no_ball` (`+1` extra, illegal, sets free hit). Subsequent illegals preserve free hit; `bowled` is disallowed on a free hit. Extras count toward team/over totals only, never batter runs.
+- **Rollover & restart:** Completed innings or matches keep their terminal score until the next scheduled tick (no extra pause), then transition to innings 2 (`target = innings1 + 1`) or `cycle + 1` (rotating teams) without ever resetting `seq`. On restart after downtime, the scheduler delivers **one** overdue ball immediately and schedules forward (`now + 2500ms`) with no catch-up burst.
+- **Why row locking prevents duplicate balls:** Every tick acquires one PostgreSQL client, opens a transaction, executes `SELECT ... FROM matches WHERE id = 'demo' FOR UPDATE`, re-checks `next_ball_at`, assigns `last_seq + 1` (never a global `SERIAL` sequence), inserts the delivery, updates `innings` and `matches`, and commits. Concurrent ticks serialize on the row lock and the second exits with `not_due` — zero gaps, zero duplicate sequence numbers.
+
+Example match summary (`GET /api/matches`):
+
+```json
+{
+  "matches": [
+    {
+      "id": "demo",
+      "title": "Deccan Comets vs Coastal Strikers",
+      "cycle": 1,
+      "innings": 1,
+      "lastSeq": 14,
+      "homeTeam": "Deccan Comets",
+      "awayTeam": "Coastal Strikers",
+      "battingTeam": "Deccan Comets",
+      "bowlingTeam": "Coastal Strikers",
+      "target": null,
+      "score": { "runs": 13, "wickets": 0, "legalBalls": 13, "overs": "2.1", "runRate": 6 },
+      "freeHit": false,
+      "striker": { "id": "dc-02", "name": "Kabir Menon" },
+      "nonStriker": { "id": "dc-01", "name": "Aarav Rao" },
+      "bowler": { "id": "cs-07", "name": "Omkar Sawant" },
+      "inningsComplete": false,
+      "matchComplete": false,
+      "lastResult": null,
+      "nextBallAt": "2026-12-21T09:15:49.093Z",
+      "updatedAt": "2026-12-21T09:15:46.606Z"
+    }
+  ]
+}
+```
+
+Example ball history (`GET /api/matches/demo/balls?since=11`):
+
+```json
+{
+  "balls": [
+    {
+      "type": "ball",
+      "matchId": "demo",
+      "seq": 12,
+      "cycle": 1,
+      "innings": 1,
+      "over": 2,
+      "kind": "no_ball",
+      "batRuns": 0,
+      "extras": 1,
+      "isLegal": false,
+      "isWicket": false,
+      "freeHit": false,
+      "strikerId": "dc-01",
+      "striker": "Aarav Rao",
+      "nonStrikerId": "dc-02",
+      "nonStriker": "Kabir Menon",
+      "bowlerId": "cs-08",
+      "bowler": "Manav Gill",
+      "dismissedId": null,
+      "dismissed": null,
+      "score": { "runs": 12, "wickets": 0, "legalBalls": 11, "overs": "1.5", "runRate": 6.55 },
+      "occurredAt": "2026-12-21T09:15:41.591Z",
+      "commentary": null
+    }
+  ]
+}
+```
+
+Admin simulate control (`POST /api/matches/demo/simulate`, Bearer admin required):
+
+```bash
+curl -X POST http://127.0.0.1:3100/api/matches/demo/simulate \
+  -H "Authorization: Bearer <admin-token>"
+# 200 {"matchId":"demo","status":"running","alreadyRunning":true}
 ```
 
 ## Authentication, Security, and Rate Limits

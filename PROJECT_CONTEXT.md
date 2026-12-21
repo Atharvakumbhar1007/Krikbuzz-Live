@@ -195,3 +195,18 @@ Key Phase 02 decisions:
 - All `/api/auth/*` responses include `Cache-Control: no-store` (via route responses and `server/app.ts` `onSend` hook). Logger redacts `req.body`, `body`, `passwordHash`, `password_hash`, `tokenHash`, `token_hash`, `authorization`, `cookie`, `token`, and DB URLs.
 - Local admin provisioning is out-of-band SQL only (documented in `README.md`); no hardcoded admin, public promotion endpoint, or automatic promotion.
 
+## 13. Phase 03 implementation notes (21 December 2026)
+
+Schema and module additions (preserving `migrations/001_foundation.sql` and `migrations/002_sessions.sql` untouched; zero new npm dependencies):
+
+- `shared/cricket.ts`: pure `BALL_KINDS`, `scoreSchema`, `formatOvers`, `computeRunRateRaw`, `roundRunRate`, `computeOverNumber`, `createScoreDto`, and T20 constants (`120` legal balls, `10` wickets, `20` overs, `4` overs/bowler).
+- `shared/contracts.ts`: extended with `playerRefSchema`, `matchResultSchema`, `ballEventSchema`, `matchSummarySchema`, `matchesResponseSchema`, `ballsResponseSchema`, `simulateResponseSchema` (preserving all existing exports).
+- `server/cricket/`: `teams.ts` (`Deccan Comets` `dc-01..dc-11` vs `Coastal Strikers` `cs-01..cs-11`, 5 bowlers each at positions 7–11), `rng.ts` (pure Mulberry32 `uint32` PRNG with persisted state and free-hit `bowled` exclusion), `engine.ts` (pure deterministic reducer `applyDelivery`, `prepareNextDeliveryState`, `foldBalls`, golden fixture verified).
+- `migrations/003_match_engine.sql`: `players`, `matches` (text PK `demo`, `bigint last_seq` with no global sequence), `innings` (`PK (match_id, cycle, innings)`), and `balls` (`PK (match_id, seq)`, strict outcome/free-hit/dismissal CHECK constraints, `balls_over_history_idx` on `(match_id, cycle, innings, over_no, seq)`). Seeds 22 players, `demo`, and `(demo, 1, 1)` idempotently via `ON CONFLICT DO NOTHING`.
+- `server/matches/`: `service.ts` (one client per tick with `BEGIN` → `SELECT ... FOR UPDATE` → due check → `last_seq + 1` → insert ball / update innings & snapshot → `COMMIT` → isolated post-commit callback; deliberate bigint-to-safe-int conversion; fixed-`H` keyset pagination), `scheduler.ts` (non-overlapping `setTimeout` loop, drift-free steady-state scheduling, single overdue delivery after downtime without bursts, bounded retry backoff `500ms..5s`, graceful `stop()` awaiting active tick), `routes.ts` (`GET /api/matches`, streaming `GET /api/matches/:id/balls?since=...` with backpressure and disconnect cleanup via `reply.raw.on('close')`, `POST /api/matches/:id/simulate` guarded by real `requireAdmin`).
+- `server/main.ts`: starts the scheduler automatically after DB readiness check succeeds (even with zero viewers); `onClose` stops the scheduler before ending the pool.
+- `vitest.config.ts`: includes `tests/unit/**/*.test.ts` alongside `tests/contract/**/*.test.ts`.
+- `scripts/smoke.mjs`: extended to verify `/api/matches`, `/api/matches/demo/balls?since=0`, invalid cursor `400`, unknown match `404`, and unauthenticated `POST /api/matches/demo/simulate` `401`.
+- `scripts/review-zip.mjs`: updated explicit allowlist (64 files) and output archive name `Krikbuzz-Live-Phase-03-Review.zip`.
+- Status: **locally verified** (awaiting review). Real zero-viewer 2.5s cadence measured (`14` balls, `0` gaps/duplicates, steady-state intervals `2446..2513ms`, max `2513ms`), restart continuity verified across `5051ms` downtime, live RBAC `401/403/200` verified. Does not certify Phase 04 WebSocket latency.
+

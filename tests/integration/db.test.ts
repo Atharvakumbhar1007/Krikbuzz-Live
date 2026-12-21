@@ -116,14 +116,22 @@ describe('PostgreSQL foundation integration tests', () => {
   it('applies fresh migrations, skips on rerun, and persists data after reconnect', async () => {
     await withIsolatedSchema(pool, async (client, schemaName) => {
       const firstRun = await runMigrations({ client });
-      expect(firstRun.applied).toEqual(['001_foundation.sql', '002_sessions.sql']);
+      expect(firstRun.applied).toEqual([
+        '001_foundation.sql',
+        '002_sessions.sql',
+        '003_match_engine.sql',
+      ]);
       expect(firstRun.skipped).toEqual([]);
-      expect(firstRun.total).toBe(2);
+      expect(firstRun.total).toBe(3);
 
       const secondRun = await runMigrations({ client });
       expect(secondRun.applied).toEqual([]);
-      expect(secondRun.skipped).toEqual(['001_foundation.sql', '002_sessions.sql']);
-      expect(secondRun.total).toBe(2);
+      expect(secondRun.skipped).toEqual([
+        '001_foundation.sql',
+        '002_sessions.sql',
+        '003_match_engine.sql',
+      ]);
+      expect(secondRun.total).toBe(3);
 
       const inserted = await client.query<{
         id: string;
@@ -160,6 +168,7 @@ describe('PostgreSQL foundation integration tests', () => {
           expect(ledger.rows).toEqual([
             { version: '001', filename: '001_foundation.sql' },
             { version: '002', filename: '002_sessions.sql' },
+            { version: '003', filename: '003_match_engine.sql' },
           ]);
         } finally {
           reconnectedClient.release();
@@ -168,6 +177,90 @@ describe('PostgreSQL foundation integration tests', () => {
         await reconnectPool.end();
       }
     });
+  });
+
+  it('upgrades an existing 002 user and session cleanly when applying 003_match_engine.sql', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-upgrade-003-'));
+    try {
+      const { copyFile } = await import('node:fs/promises');
+      const migrationsRoot = path.resolve(process.cwd(), 'migrations');
+      await copyFile(
+        path.join(migrationsRoot, '001_foundation.sql'),
+        path.join(tempDir, '001_foundation.sql'),
+      );
+      await copyFile(
+        path.join(migrationsRoot, '002_sessions.sql'),
+        path.join(tempDir, '002_sessions.sql'),
+      );
+
+      await withIsolatedSchema(pool, async (client) => {
+        const initial = await runMigrations({ client, migrationsDir: tempDir });
+        expect(initial.applied).toEqual(['001_foundation.sql', '002_sessions.sql']);
+
+        const insertedUser = await client.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          ['carryover@example.com', 'Carryover Fan', 'argon2id-placeholder'],
+        );
+        const userId = insertedUser.rows[0]?.id;
+        expect(userId).toBeDefined();
+
+        const tokenDigest = randomBytes(32);
+        await client.query(
+          `INSERT INTO sessions (token_hash, user_id, expires_at)
+           VALUES ($1, $2, now() + interval '24 hours')`,
+          [tokenDigest, userId],
+        );
+
+        await copyFile(
+          path.join(migrationsRoot, '003_match_engine.sql'),
+          path.join(tempDir, '003_match_engine.sql'),
+        );
+        const upgrade = await runMigrations({ client, migrationsDir: tempDir });
+        expect(upgrade.applied).toEqual(['003_match_engine.sql']);
+        expect(upgrade.skipped).toEqual(['001_foundation.sql', '002_sessions.sql']);
+        expect(upgrade.total).toBe(3);
+
+        const rerun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(rerun.applied).toEqual([]);
+        expect(rerun.skipped).toEqual([
+          '001_foundation.sql',
+          '002_sessions.sql',
+          '003_match_engine.sql',
+        ]);
+
+        // Existing user and session preserved intact.
+        const sessionJoin = await client.query<{ email: string; role: string }>(
+          `SELECT u.email, u.role
+           FROM sessions s
+           INNER JOIN users u ON u.id = s.user_id
+           WHERE s.token_hash = $1 AND s.revoked_at IS NULL`,
+          [tokenDigest],
+        );
+        expect(sessionJoin.rows).toEqual([{ email: 'carryover@example.com', role: 'fan' }]);
+
+        // Idempotent match engine seed present.
+        const playerCount = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM players',
+        );
+        expect(playerCount.rows[0]?.count).toBe('22');
+
+        const demoMatch = await client.query<{ id: string; last_seq: string; cycle: number; innings: number }>(
+          'SELECT id, last_seq::text AS last_seq, cycle, innings FROM matches WHERE id = $1',
+          ['demo'],
+        );
+        expect(demoMatch.rows).toEqual([{ id: 'demo', last_seq: '0', cycle: 1, innings: 1 }]);
+
+        const initialInnings = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM innings WHERE match_id = $1 AND cycle = 1 AND innings = 1',
+          ['demo'],
+        );
+        expect(initialInnings.rows[0]?.count).toBe('1');
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 
   it('upgrades an existing 001 user cleanly when applying 002_sessions.sql and rerunning', async () => {
