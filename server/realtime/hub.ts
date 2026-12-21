@@ -3,6 +3,8 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import type {
   BallEventDto,
+  ChatMessageDto,
+  CommentaryEventDto,
   LeaderboardEventDto,
   MatchSummaryDto,
 } from '../../shared/contracts.js';
@@ -40,6 +42,8 @@ export interface RealtimeHub {
   enqueueCommittedBall: (ball: BallEventDto) => boolean;
   enqueueMatchSummary: (summary: MatchSummaryDto) => boolean;
   enqueueLeaderboardUpdate: (event: LeaderboardEventDto) => boolean;
+  enqueueChat: (message: ChatMessageDto) => boolean;
+  enqueueCommentary: (event: CommentaryEventDto) => boolean;
   runRepairCheckOnce: () => Promise<void>;
   getSubscriberCount: (matchId?: string) => number;
 }
@@ -714,6 +718,17 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     return broadcastLiveSecondary(event.matchId, JSON.stringify(event));
   }
 
+  function enqueueChat(message: ChatMessageDto): boolean {
+    return broadcastLiveSecondary(
+      message.matchId,
+      JSON.stringify({ type: 'chat', matchId: message.matchId, message }),
+    );
+  }
+
+  function enqueueCommentary(event: CommentaryEventDto): boolean {
+    return broadcastLiveSecondary(event.matchId, JSON.stringify(event));
+  }
+
   return {
     attach,
     start,
@@ -721,6 +736,8 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     enqueueCommittedBall,
     enqueueMatchSummary,
     enqueueLeaderboardUpdate,
+    enqueueChat,
+    enqueueCommentary,
     runRepairCheckOnce,
     getSubscriberCount,
   };

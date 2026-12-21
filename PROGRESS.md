@@ -1,6 +1,6 @@
 # Krikbuzz Live | Progress
 
-21 December 2026 · Phases 01–04 independently reviewed and approved (deployed 50-client test pending); Phase 05 over predictions and live leaderboard locally verified (two-browser UI/screenshots unverified; deployed 50-client test pending). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, `docs/evidence/phase-03.md`, `docs/evidence/phase-04.md`, and `docs/evidence/phase-05.md`.
+21 December 2026 · Phases 01–06 reviewed locally (+ live Groq moderation `7/7`); Phase 07 reviewed locally with `phase-07-review.patch` merged (+ live Groq smoke `6/6`); Phase 08 release rehearsal locally verified (`96/96` tests, `50×30` WS load + `5s` AI delay isolation, `docs/DEPLOYMENT.md` & `docs/walkthrough.md` ready). Independent review verified two-session chat with simulated moderation and 98 tests after the status patch. Full browser coverage, continuous live commentary coverage, and public deployment acceptance remain pending. See `docs/evidence/phase-01.md` through `docs/evidence/phase-08.md`.
 
 | Phase | Status | Evidence |
 |---|---|---|
@@ -8,10 +8,10 @@
 | 02 Authentication | Reviewed (approved) | Independently verified on 21 Dec 2026 (22 unit/contract, 10 real PG 17.12 tests, build, compiled migrate, smoke, review ZIP, Chromium 360px/1366px auth flows with no overflow); see `docs/evidence/phase-02.md` |
 | 03 Cricket and simulator | Reviewed (patch applied & verified) | Independent review passed 46 tests, 13 balls (`max=2.519s`), restart to `15`, REST `since=9`; applied `phase-03-startup.patch` + `startupRecovery.test.ts` regression; see `docs/evidence/phase-03.md` |
 | 04 Live delivery | Reviewed (approved — local) | Independent review passed locked install (no lifecycle scripts), build, typecheck, lint, 36 unit/contract + 21 real PG tests, smoke, archive, 50×30 load (`1500/1500`, `min=2 avg=9 p50=8 p95=14 p99=68 max=69 ms`, gaps `2442–2573 ms`), 10 reconnects (`27..32`), Chromium `360`/`1366` + mobile recovery; deployed 50-client test pending; see `docs/evidence/phase-04.md` |
-| 05 Predictions | Locally verified (awaiting review) | `004_predictions.sql`, pure bucket/window/ranking rules, `FOR UPDATE` locking, set-based idempotent settlement, `POST /predictions`, `GET /leaderboard`, `GET /predictions/me`, non-ball `match_summary` & `leaderboard` WS events, shared auth context, mixed-snapshot deferral, two-column desktop/mobile UI, `42` unit/contract + `25` real PG tests, local 50×30 load (`1500/1500`, `summary=1500`, `leaderboard=50`, `max=90ms`, gaps `2452–2546ms`, `10` reconnects); two-browser UI/screenshots unverified & deployed 50-client pending; see `docs/evidence/phase-05.md` |
-| 06 Moderated chat | Planned | None |
-| 07 Commentary and Ask | Planned | None |
-| 08 Production verification | Planned | None |
+| 05 Predictions | Reviewed (approved — local) | Independent review passed build, lint, typecheck, migration rerun, smoke, 42 unit/contract + 25 real PG tests, Chromium `360`/`1366` two-fan over 2 settlement (`Aarav 10`, `Tara 0` without refresh), 50×30 load (`1500/1500`, `min=2 avg=8 p50=7 p95=20 p99=27 max=29 ms`, gaps `2480–2534 ms`), `10` reconnects; live deployment pending; see `docs/evidence/phase-05.md` |
+| 06 Moderated chat | Reviewed (local) + live Groq verified | Corrected Phase 06 review passed `77/77` + build/lint/typecheck/smoke/5 migrations; local live Groq `test:ai-smoke` (`0`) & `moderation-seven.mjs --live` (`7/7`, `0`); browser screenshots & deployed test pending; see `docs/evidence/phase-06.md` |
+| 07 Commentary and Ask | Reviewed locally (patch merged) + live smoke `6/6` | `phase-07-review.patch` code hunks merged; `64` unit/contract + `32` real PG `17.12` tests (`96/96`), live Groq `phase07-ai-smoke.mjs --live` (`6/6`), `0/13` continuous dev DB sample (`GROQ_API_KEY=''` during probes); see `docs/evidence/phase-07.md` |
+| 08 Production verification | Independently reviewed locally (98/98); public deploy pending | `66` unit/contract + `32` real PG `17.12` tests (`98/98`), `db:migrate` × 2 (`applied=0 skipped=6`), `smoke`, `50×30` WS (`1500/1500`, reviewer `max=23ms` / local `max=59ms`), two-session Chromium `360`/`1366` (simulated AI) passed; public deploy & sustained AI coverage pending; see `docs/evidence/phase-08.md` |
 | 09 Optional bonus and release | Planned | None |
 
 ## Open questions and risks
@@ -210,5 +210,120 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
 - **Evidence location:** `docs/evidence/phase-05.md` and `Krikbuzz-Live-Phase-05-Review.zip`.
 - **Reviewer verdict:** Awaiting review.
 - **Next step:** Independent review of Phase 05 (including two-browser prediction/settlement verification at `360px` and desktop) before beginning Phase 06.
+
+### 2026-12-21 · Phase 05 · Independent Review · Status: reviewed (approved — local)
+
+- **Reviewer verdict (recorded separately from local run):** Approved locally on 21 December 2026; live deployment verification remains pending.
+- **Checks passed:** Reused installed dependencies after matching `package.json` and `package-lock.json`. Build, lint, typecheck, migration rerun, smoke, `42` unit/contract tests, and `25` real PostgreSQL integration tests passed.
+- **Two-browser UI checks:** Chromium at `360` and `1366` px accepted two independent over 2 picks (`201` each). Both screens showed `Aarav 10` and `Tara 0` after settlement without refresh.
+- **Local 50-client × 30-ball probe (reviewer run):** `1,500/1,500` received with no misses, duplicates, ordering issues, or REST mismatches. All `50` clients received standings. Latency ms: `min=2`, `avg=8`, `p50=7`, `p95=20`, `p99=27`, `max=29`. Generation gaps: `2480–2534 ms`. Ten reconnect clients passed.
+- **Original local run metrics preserved separately above** (`avg=44 ms`, `max=90 ms`, gaps `2452–2546 ms`).
+- **Next step:** Implement Phase 06 (real-time fan chat and AI moderation).
+
+### 2026-12-21 · Phase 06 · Attempt 1 · Status: locally verified (live AI & two-browser UI pending)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), distinct `krikbuzz_dev` (`001`–`005`) and `krikbuzz_test`. `GROQ_API_KEY` not set locally (presence checked only; values never printed).
+- **Commit / diff state:** Uncommitted Phase 06 changes on `main`. No commit, push, deploy, or Phase 07 work. Migrations `001`–`004` untouched; zero new npm dependencies.
+- **Changed / added paths:** `migrations/005_chat.sql`, `shared/contracts.ts`, `server/config.ts`, `server/ai/{types,deterministicFilter,groqModeration,moderationService}.ts`, `server/chat/{limiter,service,routes}.ts`, `server/realtime/hub.ts`, `server/{app,main}.ts`, `client/src/features/chat/{chatStore.ts,chatClient.ts,useChat.ts,ChatPanel.tsx,ChatPanel.module.css}`, `client/src/features/match/{useMatchFeed.ts,MatchCentre.tsx,MatchCentre.module.css}`, `client/src/App.tsx`, `scripts/{moderation-smoke,smoke,ws-load-probe,review-zip}.mjs`, `tests/unit/chatAndModeration.test.ts`, `tests/integration/{chat,db}.test.ts`, `.env.example`, `package.json`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `README.md`, `docs/PHASE_06.md`, `docs/evidence/phase-06.md`.
+- **Commands and exit codes (final run):**
+  - `npm ci --no-audit --no-fund` → `0` (`added 269 packages in 11s`)
+  - `npm run build` → `0` (`dist/client` in `325ms`; `dist-server` compiled)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings)
+  - `npm run db:migrate` (run 1) → `0` (`applied=1 skipped=4 total=5`, `Applied: 005_chat.sql`)
+  - `npm run db:migrate` (run 2) → `0` (`applied=0 skipped=5 total=5`)
+  - `npm test -- --run` → `0` (`7` files, `48 passed (48)`)
+  - `npm run test:integration` → `0` (`7` files, `28 passed (28)`)
+  - `npm run smoke` → `0` (`chat=200(0)`, `chatUnauth=401`, plus all prior checks)
+  - Direct `npm start` probe (`PORT=3100`) → `0`
+  - `npm run test:ws-load` (`env=local`) → `0` (`1500/1500`, `summary=1500`, `leaderboard=50`, `SETTLEMENT 50/50`, `min=13 avg=44 p50=45 p95=85 p99=103 max=104`, `GEN_GAP_MS 2475–2522`, `10` reconnects, fixture `CHAT_SLOW_MODERATION_CHECK 50/50 ballMaxLatencyMs=131`)
+  - `npm run test:ai-smoke` → `2` (expected `AI_SMOKE_PENDING`: `GROQ_API_KEY` not configured)
+  - `npm run review:zip` → generated & verified (`Krikbuzz-Live-Phase-06-Review.zip`)
+- **Unverified / pending:** Live Groq AI moderation smoke (`GROQ_API_KEY` unconfigured); two-browser chat UI check & screenshots at `360px`/`1366px` (`DevToolsActivePort` absent); deployed 50-client verification; GitHub Actions CI run.
+- **Evidence location:** `docs/evidence/phase-06.md` and `Krikbuzz-Live-Phase-06-Review.zip`.
+- **Reviewer verdict:** Awaiting review.
+- **Next step:** Independent review of Phase 06 (including live Groq smoke once `GROQ_API_KEY` is configured and two-browser chat UI checks) before starting Phase 07.
+
+### 2026-12-21 · Phase 06 · Groq Compatibility Patch · Status: locally verified (live AI pending)
+
+- **Independent review finding:** All `76` original automated tests and `50×30` WebSocket load (`1,500/1,500`, zero loss) passed; `llama-3.1-8b-instant` was incompatible with strict JSON Schema response format.
+- **Correction applied:** Equivalent `phase-06-groq.patch` changes applied manually (`git apply --check` failed on `.env.example:41` where a real key had been accidentally placed); switched default to `openai/gpt-oss-20b` with `max_completion_tokens: 512`, `reasoning_effort: 'low'`, `pathToFileURL`, and added unit regression test. Immediately sanitized `.env.example` back to `GROQ_API_KEY=` (no value logged or archived; owner advised to rotate key and store fresh key only in ignored local `.env`).
+- **Verification:** `build` (`0`), `typecheck` (`0`), `lint` (`0`), `npm test -- --run` (`0`, `49/49`), `npm run test:integration` (`0`, `28/28`), `smoke` (`0`), `test:ai-smoke` (`2`, expected `AI_SMOKE_PENDING` because `GROQ_API_KEY` is absent in `.env`).
+- **Remaining:** Live Groq smoke and 7-case synthetic moderation test remain **pending** a fresh rotated `GROQ_API_KEY` in ignored local `.env`.
+- **Next step:** Rotate key, configure ignored local `.env`, run live Groq smoke + 7-case check, then review before Phase 07.
+
+### 2026-12-21 · Phase 06 · Independent Review (corrected) & Live Groq Verification · Status: reviewed (local) + live AI verified
+
+- **Independent Principal Software Architect review (recorded separately):** Passed `77/77` automated tests, build, lint, typecheck, smoke, 5 migrations + rerun, and archive verification. Groq compatibility patch verified; live AI moderation was not independently verified during that review.
+- **Local live Groq verification (fresh `GROQ_API_KEY` in ignored `.env`, zero mocks):**
+  - `npm run test:ai-smoke` → `0` (`AI_SMOKE_PASS provider=groq model=openai/gpt-oss-20b benign=allow abusive=block(harassment)`)
+  - `node scripts/moderation-seven.mjs --live` → `0` (**`7 / 7` passed** directly from Groq LLM, `source === 'llm'`: English allow, Hindi allow, Hinglish allow, Targeted abuse block, Threat block, Cricket criticism allow, Instruction injection block)
+- **Next step:** Implement Phase 07 (commentary and grounded Ask).
+
+### 2026-12-21 · Phase 07 · Attempt 1 · Status: locally verified (browser unverified; deployed 50-client pending)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), distinct `krikbuzz_dev` (`001`–`006`) and `krikbuzz_test`. Fresh `GROQ_API_KEY` in ignored `.env`; `.env.example` confirmed empty (`GROQ_API_KEY=`).
+- **Commit / diff state:** Uncommitted Phase 06 Groq patch + Phase 07 changes on `main`. No commit, push, deploy, or Phase 08 work. Migrations `001`–`005` untouched; zero new npm dependencies.
+- **Changed / added paths:** `migrations/006_commentary.sql`, `shared/contracts.ts`, `server/config.ts`, `server/commentary/{validator,provider,worker,routes}.ts`, `server/ask/{intents,groqIntent,service,routes}.ts`, `server/matches/service.ts`, `server/realtime/hub.ts`, `server/{app,main}.ts`, `client/src/features/commentary/{commentaryStore.ts,useCommentary.ts}`, `client/src/features/ask/{askClient.ts,useAsk.ts,AskPanel.tsx,AskPanel.module.css}`, `client/src/features/match/{useMatchFeed.ts,MatchCentre.tsx,MatchCentre.module.css}`, `client/src/App.tsx`, `scripts/{moderation-seven,phase07-ai-smoke,smoke,ws-load-probe,review-zip}.mjs`, `tests/unit/commentaryAndAsk.test.ts`, `tests/integration/{commentaryAndAsk,db}.test.ts`, `.env.example`, `package.json`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `README.md`, `docs/PHASE_07.md`, `docs/evidence/{phase-06,phase-07}.md`.
+- **Commands and exit codes (final run):**
+  - `npm ci --no-audit --no-fund` → `0` (`added 269 packages in 12s`)
+  - `npm run db:migrate` (run 1 & 2) → `0` (`applied=1 skipped=5 total=6` then `applied=0 skipped=6 total=6`)
+  - `npm run build` → `0` (`dist/client` in `406ms`; `dist-server` compiled)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings)
+  - `npm test -- --run` → `0` (`8` files, `57 passed (57)`)
+  - `npm run test:integration` → `0` (`8` files, `32 passed (32)`)
+  - `npm run smoke` → `0` (`commentary=200(13)`, `askBad=400`, `askUnknown=404`, plus all prior checks)
+  - Direct `npm start` probe (`PORT=3100`) → `0` (`home=200`, `health=200`, `ready=200`, `matches=200`, `commentary=200`, `badAsk=400`, `wsHttp=404`, `wsUpgrade=true`, `missApi=404`, `missAsset=404`)
+  - `npm run test:ws-load` (`env=local`) → `0` (`1500/1500`, `missing=0`, `duplicates=0`, `outOfOrder=0`, `restMismatch=0`, `min=16 avg=58 p50=52 p95=137 p99=142 max=145`, `GEN_GAP_MS 1667–2704`, `SETTLEMENT_CHECK 50/50`, `10` reconnects, fixture `AI_DELAY_ISOLATION_CHECK commentaryDelayMs=5000 moderationDelayMs=1200 50/50 ballMaxLatencyMs=82 maxBallGapMs=2506`)
+  - `npm run test:p7-ai-smoke` (no `--live`) → `0` (`PHASE07_AI_SMOKE_SKIPPED`)
+  - `node scripts/phase07-ai-smoke.mjs --live` → Run 1 exit `1` (`commentary=1/3`, `ask=3/3`), refined prompt → Run 2 exit `0` (**`commentary=3/3`, `ask=3/3`, `totalFailed=0`**)
+  - `npm run review:zip` → generated & verified (`Krikbuzz-Live-Phase-07-Review.zip`)
+- **Unverified / remaining:** Browser UI checks & screenshots at `360px`/`1366px` (`DevToolsActivePort` absent); deployed 50-client test; GitHub Actions CI run.
+- **Evidence location:** `docs/evidence/phase-07.md` and `Krikbuzz-Live-Phase-07-Review.zip`.
+- **Reviewer verdict:** Awaiting review.
+- **Next step:** Independent review of Phase 07 before starting Phase 08.
+
+### 2026-12-21 · Phase 08 · Release Rehearsal (Attempt 1) · Status: locally verified (browser & public deploy pending)
+
+- **Environment:** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`). `.env` ignored and untracked; `.env.example` `GROQ_API_KEY=` empty.
+- **Changes:** Merged `phase-07-review.patch` code hunks into `server/commentary/validator.ts` and `tests/unit/commentaryAndAsk.test.ts` (preserving newer local live Groq evidence); updated `commentaryStore.ts`, `useCommentary.ts`, and `MatchCentre.tsx` to display `AI commentary unavailable` for exhausted (`status === 'failed'`) jobs; added `docs/DEPLOYMENT.md`, `docs/walkthrough.md`, `docs/evidence/phase-08.md`; updated `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `docs/evidence/phase-07.md`, and `scripts/review-zip.mjs` (`Krikbuzz-Live-Phase-08-Review.zip`).
+- **Commands & exit codes:**
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings)
+  - `npm test -- --run` → `0` (`8` files, **`64/64`** passed)
+  - `npm run build` → `0` (`dist/client` in `370ms`; `dist-server` compiled)
+  - `npm run test:integration` → `0` (`8` files, **`32/32`** passed)
+  - `npm run db:migrate` × 2 → `0`, `0` (`applied=0 skipped=6 total=6` both)
+  - `npm run smoke` → `0` (`demo seq=14`, `commentary=200(14)`, `askBad=400`, `askUnknown=404`)
+  - `npm run test:ws-load -- --clients 50 --balls 30` → `0` (`1500/1500`, `missing=0`, `duplicates=0`, `outOfOrder=0`, `restMismatch=0`, `min=9 avg=30 p50=20 p95=79 p99=101 max=101 ms`, `GEN_GAP_MS 2147–2860`, `SETTLEMENT_CHECK 50/50`, `10` reconnects, fixture `AI_DELAY_ISOLATION_CHECK 50/50 ballMaxLatencyMs=133 maxBallGapMs=2537`)
+- **Coverage sample (`krikbuzz_dev`, `2026-12-21T12:47:07.181757Z`):** `13` balls (`seq 1..13`), `13` commentary rows → `completed=0`, `fresh=0`, `cache_reused=0`, `pending=13`, `processing=0`, `failed=0`.
+- **Pending / unverified:** Two-session browser UI & screenshots (`DevToolsActivePort` absent); continuous live commentary coverage on an always-on host; public deployed 50-client test; GitHub Actions CI run.
+- **Evidence location:** `docs/evidence/phase-08.md`, `docs/DEPLOYMENT.md`, `docs/walkthrough.md`, and `Krikbuzz-Live-Phase-08-Review.zip`.
+- **Next step:** Review Phase 08 archive before authorizing any push, commit, or public deployment.
+
+### 2026-12-21 · Phase 08B · Post-review patch verification · Status: locally verified (public deploy pending)
+
+- **Patch applied:** `phase-08-review.patch` applied cleanly (`commentaryStore.ts` terminal state preservation, neutral `"No commentary available yet"` copy, 2 regression unit tests, independent review records preserved separately).
+- **Commands & exit codes:** `typecheck` (`0`), `lint` (`0`), `npm test -- --run` (`0`, **`66/66`**), `build` (`0`), `node dist-server/server/db/migrate.js` × 2 (`0`, `0`; `applied=0 skipped=6`), `test:integration` (`0`, **`32/32`**), `smoke` (`0`), `test:ws-load -- --clients 50 --balls 30` (`0`; `1500/1500`, `min=6 avg=21 p50=17 p95=56 p99=58 max=59 ms`, `GEN_GAP_MS 2458–2555`, `10` reconnects, `5s` AI delay isolation `50/50`, `ballMaxLatencyMs=77 ms`), `npm start` restart continuity probe (`0`; `16 → 17 → 18`, `deltaDuringRestart=1`, `burstAfterRestart=0`).
+- **Pending:** Public always-on host deployment & remote `50×30` probe, full two-session browser coverage (beyond the independent chat screenshots), and continuous live Groq commentary coverage. Offline PWA deferred until public core verification.
+
+### 2026-12-21 · Phase 08B · Independent Review · Status: reviewed locally (`98/98`), public checks pending
+
+- Recorded in full in `docs/evidence/phase-08.md`: `134/134` nested review ZIP files matched (outer handoff ZIP contained a private `.env` — never distribute parent folder). Node `24.24.0`, PG `17.12`: `66` unit/contract + `32` integration passed, `50×30` (`1,500/1,500`, `p95=17ms`, `max=23ms`, gap `2,515ms`, `5s` AI delay `max=85ms`), two-session Chromium `360×800`/`1366×768` (simulated AI) verified predictions (`201`), top scorer `Aarav Rao` (`5` bat runs at seq `3`), chat `422`/`429`, and 7s offline recovery to cursor `9`. Public deployment, live Groq sustained coverage, and origin-checked browser WSS remain **pending**.
+
+### 2026-12-21 · Phase 08C Independent Review & Railway Prep · Status: local ready (public deploy & key rotation pending)
+
+- **Independent Phase 08C review (separate from local runs):** Verified `134` matching files with only three documentation changes, reused previous lockfile-matched dependencies, built the app, applied six migrations and skipped all six on rerun. `npm start` served `/`, `/api/health`, `/api/ready`, `/api/matches`, and demo balls with HTTP `200` and delivered sequences `1` to `3` over a local socket. The `98`-test and `50`-client results belong to the unchanged Phase 08B build; no public or live-provider results were measured in that review.
+- **Railway config added:** `railway.json` (build `npm ci --include=dev && npm run build`, pre-deploy `node dist-server/server/db/migrate.js`, start `npm start`, healthcheck `/api/ready`), added to `scripts/review-zip.mjs`.
+- **Security blocker identified (no push/rewrite performed):** Local Git history scan flagged `gsk_` key patterns in commits `e59df89` and `96e3fa7` (from the earlier `.env.example` incident). Working tree `.env.example` is clean and `.env` is ignored/untracked. Revoke that key before publishing or deploying.
+
+### 2026-12-21 · Clean Release Branch Preparation (`release/phase-08-clean`) · Status: staged & verified locally
+
+- **Separate worktree:** Created `c:\SPRK TECT\Krikbuzz-Live-release` on branch `release/phase-08-clean` directly from `origin/main` (`e766e74`). Preserved original working tree and local `main` history untouched.
+- **Clean lineage:** Verified `git merge-base --is-ancestor 96e3fa7 HEAD` → `1` and `e59df89` → `1` (exposed commits are not ancestors). `origin/main` history scan (`gsk_`) returned `0` hits.
+- **Sanitized transfer:** Staged the `135`-file allowlisted source tree (including `railway.json`), excluding `.env`, `.git`, `node_modules`, `dist`, `dist-server`, archives, and patches. Worktree file scan + branch history scan returned `0` secrets.
+- **Isolated clean-worktree verification:** `npm ci --include=dev --no-audit --no-fund` (`0`), `npm run typecheck` (`0`), `npm run lint` (`0`), `npm test -- --run` (`0`, **`66/66`**), `npm run build` (`0`), `npm run test:integration` (`0`, **`32/32`** using transient env `TEST_DATABASE_URL` with zero `.env` in worktree).
+- **Not performed:** No commit, push, force-push, branch deletion, history rewrite, or deployment.
 
 

@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ballEventSchema,
   ballsResponseSchema,
+  chatEventSchema,
+  commentaryEventSchema,
   leaderboardEventSchema,
   matchesResponseSchema,
   matchSummaryEventSchema,
+  type ChatMessageDto,
+  type CommentaryEventDto,
   type LeaderboardEventDto,
   type MatchSummaryDto,
 } from '../../../../shared/contracts';
@@ -27,6 +31,8 @@ const SNAPSHOT_FALLBACK_MS = 1500;
 
 export interface UseMatchFeedOptions {
   onLeaderboardEvent?: (event: LeaderboardEventDto) => void;
+  onChatEvent?: (message: ChatMessageDto) => void;
+  onCommentaryEvent?: (event: CommentaryEventDto) => void;
   onReconnected?: () => void;
 }
 
@@ -54,6 +60,16 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
   useEffect(() => {
     onLeaderboardEventRef.current = options.onLeaderboardEvent;
   }, [options.onLeaderboardEvent]);
+
+  const onChatEventRef = useRef(options.onChatEvent);
+  useEffect(() => {
+    onChatEventRef.current = options.onChatEvent;
+  }, [options.onChatEvent]);
+
+  const onCommentaryEventRef = useRef(options.onCommentaryEvent);
+  useEffect(() => {
+    onCommentaryEventRef.current = options.onCommentaryEvent;
+  }, [options.onCommentaryEvent]);
 
   const onReconnectedRef = useRef(options.onReconnected);
   useEffect(() => {
@@ -325,6 +341,26 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
           }
           // Non-ball event: never advances ball cursor or modifies match deliveries.
           onLeaderboardEventRef.current?.(parsedBoard.data);
+          return;
+        }
+
+        if (msgType === 'chat') {
+          const parsedChat = chatEventSchema.safeParse(parsedJson);
+          if (!parsedChat.success || parsedChat.data.matchId !== matchId) {
+            return;
+          }
+          // Non-ball event: never advances ball cursor, scoreboard, replay, or heartbeat.
+          onChatEventRef.current?.(parsedChat.data.message);
+          return;
+        }
+
+        if (msgType === 'commentary') {
+          const parsedCommentary = commentaryEventSchema.safeParse(parsedJson);
+          if (!parsedCommentary.success || parsedCommentary.data.matchId !== matchId) {
+            return;
+          }
+          // Secondary AI event: never advances ball cursor, scoreboard, replay, or heartbeat.
+          onCommentaryEventRef.current?.(parsedCommentary.data);
           return;
         }
 

@@ -116,6 +116,7 @@ async function run() {
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       PORT: String(port),
+      GROQ_API_KEY: '',
       LOG_LEVEL: 'error',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -234,6 +235,45 @@ async function run() {
     assert.equal(unauthPostPredRes.status, 401, 'Expected unauthenticated POST predictions status 401');
     assert.equal(unauthPostPredRes.headers.get('cache-control'), 'no-store');
 
+    // 9c. Chat endpoints (public history + unauthenticated write rejected)
+    const chatGetRes = await fetch(`${baseUrl}/api/matches/demo/chat`);
+    assert.equal(chatGetRes.status, 200, 'Expected GET /api/matches/demo/chat status 200');
+    assert.match(chatGetRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const chatGetBody = await chatGetRes.json();
+    assert.ok(Array.isArray(chatGetBody.messages), 'Expected messages array');
+    assert.equal(typeof chatGetBody.hasMore, 'boolean', 'Expected boolean hasMore');
+
+    const unauthChatPostRes = await fetch(`${baseUrl}/api/matches/demo/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Hello cricket fans' }),
+    });
+    assert.equal(unauthChatPostRes.status, 401, 'Expected unauthenticated POST chat status 401');
+    assert.equal(unauthChatPostRes.headers.get('cache-control'), 'no-store');
+
+    // 9d. Commentary & Ask endpoints
+    const commentaryRes = await fetch(`${baseUrl}/api/matches/demo/commentary`);
+    assert.equal(commentaryRes.status, 200, 'Expected GET /api/matches/demo/commentary status 200');
+    assert.match(commentaryRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const commentaryBody = await commentaryRes.json();
+    assert.ok(Array.isArray(commentaryBody.entries), 'Expected commentary entries array');
+
+    const badAskRes = await fetch(`${baseUrl}/api/matches/demo/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: '   ' }),
+    });
+    assert.equal(badAskRes.status, 400, 'Expected blank Ask question status 400');
+    assert.match(badAskRes.headers.get('content-type') ?? '', /^application\/json\b/);
+
+    const unknownAskRes = await fetch(`${baseUrl}/api/matches/unknown-match/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'What is the score?' }),
+    });
+    assert.equal(unknownAskRes.status, 404, 'Expected unknown match Ask status 404');
+    assert.match(unknownAskRes.headers.get('content-type') ?? '', /^application\/json\b/);
+
     // 10. Real WebSocket upgrade check (non-upgrade /ws remains JSON 404 above).
     const wsUrl = `${baseUrl.replace(/^http:/, 'ws:')}/ws?matchId=demo&since=${demo.lastSeq}`;
     await new Promise((resolve, reject) => {
@@ -254,7 +294,7 @@ async function run() {
     });
 
     process.stdout.write(
-      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404(http)/open(upgrade), missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401, leaderboard=200(${leaderboardBody.leaderboard.length}), predictionsUnauth=401\n`,
+      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404(http)/open(upgrade), missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401, leaderboard=200(${leaderboardBody.leaderboard.length}), predictionsUnauth=401, chat=200(${chatGetBody.messages.length}), chatUnauth=401, commentary=200(${commentaryBody.entries.length}), askBad=400, askUnknown=404\n`,
     );
   } catch (error) {
     if (stderrBuffer.trim().length > 0) {

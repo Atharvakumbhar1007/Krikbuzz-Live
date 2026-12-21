@@ -34,6 +34,20 @@ export interface AppConfig {
   readonly WS_HEARTBEAT_INTERVAL_MS: number;
   readonly WS_REPAIR_INTERVAL_MS: number;
   readonly WS_MAX_PAYLOAD_BYTES: number;
+  readonly CHAT_RATE_LIMIT_MAX: number;
+  readonly CHAT_RATE_LIMIT_WINDOW_MS: number;
+  readonly AI_PROVIDER: 'groq';
+  readonly AI_MODERATION_MODEL: string;
+  readonly GROQ_API_KEY?: string;
+  readonly AI_MODERATION_TIMEOUT_MS: number;
+  readonly AI_MODERATION_MAX_CONCURRENCY: number;
+  readonly AI_COMMENTARY_MODEL: string;
+  readonly AI_COMMENTARY_TIMEOUT_MS: number;
+  readonly AI_COMMENTARY_CACHE_VARIANTS: number;
+  readonly AI_ASK_MODEL: string;
+  readonly AI_ASK_TIMEOUT_MS: number;
+  readonly ASK_RATE_LIMIT_MAX: number;
+  readonly ASK_RATE_LIMIT_WINDOW_MS: number;
 }
 
 export function loadEnvFileIfPresent(envPath = path.resolve(process.cwd(), '.env')): void {
@@ -190,6 +204,88 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     65536,
     issues,
   );
+  const chatRateLimitMax = parseStrictInt(
+    env.CHAT_RATE_LIMIT_MAX,
+    'CHAT_RATE_LIMIT_MAX',
+    5,
+    1,
+    100,
+    issues,
+  );
+  const chatRateLimitWindowMs = parseStrictInt(
+    env.CHAT_RATE_LIMIT_WINDOW_MS,
+    'CHAT_RATE_LIMIT_WINDOW_MS',
+    10000,
+    1000,
+    300000,
+    issues,
+  );
+  const aiProviderResult = z.enum(['groq']).safeParse(env.AI_PROVIDER?.trim() || 'groq');
+  if (!aiProviderResult.success) {
+    issues.push('AI_PROVIDER must be groq');
+  }
+  const aiProvider = aiProviderResult.success ? aiProviderResult.data : 'groq';
+  const aiModerationModel = env.AI_MODERATION_MODEL?.trim() || 'openai/gpt-oss-20b';
+  const aiModerationTimeoutMs = parseStrictInt(
+    env.AI_MODERATION_TIMEOUT_MS,
+    'AI_MODERATION_TIMEOUT_MS',
+    4000,
+    250,
+    30000,
+    issues,
+  );
+  const aiModerationMaxConcurrency = parseStrictInt(
+    env.AI_MODERATION_MAX_CONCURRENCY,
+    'AI_MODERATION_MAX_CONCURRENCY',
+    4,
+    1,
+    32,
+    issues,
+  );
+  const aiCommentaryModel = env.AI_COMMENTARY_MODEL?.trim() || aiModerationModel;
+  const aiCommentaryTimeoutMs = parseStrictInt(
+    env.AI_COMMENTARY_TIMEOUT_MS,
+    'AI_COMMENTARY_TIMEOUT_MS',
+    5000,
+    250,
+    30000,
+    issues,
+  );
+  const aiCommentaryCacheVariants = parseStrictInt(
+    env.AI_COMMENTARY_CACHE_VARIANTS,
+    'AI_COMMENTARY_CACHE_VARIANTS',
+    3,
+    1,
+    10,
+    issues,
+  );
+  const aiAskModel = env.AI_ASK_MODEL?.trim() || aiModerationModel;
+  const aiAskTimeoutMs = parseStrictInt(
+    env.AI_ASK_TIMEOUT_MS,
+    'AI_ASK_TIMEOUT_MS',
+    5000,
+    250,
+    30000,
+    issues,
+  );
+  const askRateLimitMax = parseStrictInt(
+    env.ASK_RATE_LIMIT_MAX,
+    'ASK_RATE_LIMIT_MAX',
+    10,
+    1,
+    120,
+    issues,
+  );
+  const askRateLimitWindowMs = parseStrictInt(
+    env.ASK_RATE_LIMIT_WINDOW_MS,
+    'ASK_RATE_LIMIT_WINDOW_MS',
+    60000,
+    1000,
+    3600000,
+    issues,
+  );
+  const groqApiKeyRaw = env.GROQ_API_KEY?.trim();
+  const groqApiKey = groqApiKeyRaw && groqApiKeyRaw.length > 0 ? groqApiKeyRaw : undefined;
 
   const wsAllowedOrigins: string[] = [];
   if (env.WS_ALLOWED_ORIGINS !== undefined && env.WS_ALLOWED_ORIGINS.trim().length > 0) {
@@ -261,13 +357,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     WS_HEARTBEAT_INTERVAL_MS: wsHeartbeatIntervalMs,
     WS_REPAIR_INTERVAL_MS: wsRepairIntervalMs,
     WS_MAX_PAYLOAD_BYTES: wsMaxPayloadBytes,
+    CHAT_RATE_LIMIT_MAX: chatRateLimitMax,
+    CHAT_RATE_LIMIT_WINDOW_MS: chatRateLimitWindowMs,
+    AI_PROVIDER: aiProvider,
+    AI_MODERATION_MODEL: aiModerationModel,
+    AI_MODERATION_TIMEOUT_MS: aiModerationTimeoutMs,
+    AI_MODERATION_MAX_CONCURRENCY: aiModerationMaxConcurrency,
+    AI_COMMENTARY_MODEL: aiCommentaryModel,
+    AI_COMMENTARY_TIMEOUT_MS: aiCommentaryTimeoutMs,
+    AI_COMMENTARY_CACHE_VARIANTS: aiCommentaryCacheVariants,
+    AI_ASK_MODEL: aiAskModel,
+    AI_ASK_TIMEOUT_MS: aiAskTimeoutMs,
+    ASK_RATE_LIMIT_MAX: askRateLimitMax,
+    ASK_RATE_LIMIT_WINDOW_MS: askRateLimitWindowMs,
   };
 
-  if (databaseUrl !== undefined) {
-    return { ...baseConfig, DATABASE_URL: databaseUrl };
+  const withDb = databaseUrl !== undefined ? { ...baseConfig, DATABASE_URL: databaseUrl } : baseConfig;
+  if (groqApiKey !== undefined) {
+    return { ...withDb, GROQ_API_KEY: groqApiKey };
   }
 
-  return baseConfig;
+  return withDb;
 }
 
 export function requireDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {

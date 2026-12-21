@@ -116,6 +116,7 @@ export interface CreateMatchServiceOptions {
   onCommitted?: (ball: BallEventDto) => void | Promise<void>;
   onSummaryCommitted?: (summary: MatchSummaryDto) => void | Promise<void>;
   onLeaderboardChanged?: (event: LeaderboardEventDto) => void | Promise<void>;
+  onCommentaryQueued?: (matchId: string, seq: number) => void;
   onPostCommitError?: (error: unknown) => void;
 }
 
@@ -427,6 +428,14 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
         ],
       );
 
+      // Queue one durable pending commentary job in the ball transaction (local write only, never awaits AI).
+      await client.query(
+        `INSERT INTO commentary (match_id, seq, status, next_retry_at)
+         VALUES ($1, $2, 'pending', now())
+         ON CONFLICT (match_id, seq) DO NOTHING`,
+        [matchId, seq],
+      );
+
       // Settle completed/partial over and void never-started overs strictly inside the tick transaction.
       const settleCompletedOver = ball.isLegal && ball.score.legalBalls % 6 === 0;
       const settlement = await settlePredictionsInTx(client, {
@@ -501,6 +510,14 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
     if (committed.leaderboardEvent && options.onLeaderboardChanged) {
       try {
         await options.onLeaderboardChanged(committed.leaderboardEvent);
+      } catch (callbackError) {
+        options.onPostCommitError?.(callbackError);
+      }
+    }
+
+    if (options.onCommentaryQueued) {
+      try {
+        options.onCommentaryQueued(committed.ball.matchId, committed.ball.seq);
       } catch (callbackError) {
         options.onPostCommitError?.(callbackError);
       }

@@ -2,10 +2,18 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
+import type pg from 'pg';
 import type { ErrorResponse, HealthResponse, ReadyResponse } from '../shared/contracts.js';
+import type { ChatModerator } from './ai/types.js';
+import { registerAskRoutes } from './ask/routes.js';
+import type { AskService } from './ask/service.js';
 import { createAuthGuards, type AuthGuards } from './auth/guards.js';
+import type { RateLimiter } from './auth/rateLimit.js';
 import { registerAuthRoutes, type AuthRateLimiters } from './auth/routes.js';
 import type { AuthService } from './auth/service.js';
+import { registerChatRoutes } from './chat/routes.js';
+import type { ChatService } from './chat/service.js';
+import { registerCommentaryRoutes } from './commentary/routes.js';
 import { registerMatchRoutes } from './matches/routes.js';
 import type { MatchScheduler } from './matches/scheduler.js';
 import type { MatchService } from './matches/service.js';
@@ -26,6 +34,12 @@ export interface BuildAppOptions {
   matchService?: MatchService;
   matchScheduler?: MatchScheduler;
   predictionService?: PredictionService;
+  chatService?: ChatService;
+  chatRateLimiter?: RateLimiter;
+  chatModerator?: ChatModerator;
+  commentaryPool?: pg.Pool;
+  askService?: AskService;
+  askRateLimiter?: RateLimiter;
   realtimeHub?: RealtimeHub;
   ballPageSize?: number;
   extendRoutes?: (app: FastifyInstance, guards: AuthGuards) => void | Promise<void>;
@@ -176,6 +190,29 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   registerPredictionRoutes(app, {
     predictionService: options.predictionService,
     guards: authGuards,
+  });
+
+  registerChatRoutes(app, {
+    chatService: options.chatService,
+    chatRateLimiter: options.chatRateLimiter,
+    chatModerator: options.chatModerator,
+    guards: authGuards,
+    ...(options.realtimeHub
+      ? {
+          onChatCommitted: (message) => {
+            options.realtimeHub?.enqueueChat(message);
+          },
+        }
+      : {}),
+  });
+
+  registerCommentaryRoutes(app, {
+    pool: options.commentaryPool,
+  });
+
+  registerAskRoutes(app, {
+    askService: options.askService,
+    askRateLimiter: options.askRateLimiter,
   });
 
   if (options.realtimeHub) {

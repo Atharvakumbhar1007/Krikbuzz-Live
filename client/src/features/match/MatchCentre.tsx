@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { LeaderboardEventDto } from '../../../../shared/contracts';
+import type {
+  ChatMessageDto,
+  CommentaryEventDto,
+  LeaderboardEventDto,
+} from '../../../../shared/contracts';
+import { AskPanel } from '../ask/AskPanel';
+import { useAsk } from '../ask/useAsk';
 import { useAuth } from '../auth/authContextValue';
+import { ChatPanel } from '../chat/ChatPanel';
+import { useChat } from '../chat/useChat';
+import { useCommentary } from '../commentary/useCommentary';
 import { LeaderboardPanel } from '../predictions/LeaderboardPanel';
 import { PredictionsPanel } from '../predictions/PredictionsPanel';
 import { usePredictions } from '../predictions/usePredictions';
@@ -50,10 +59,20 @@ export function MatchCentre({
   const { session, clearSession, requestSignInFromMatch } = useAuth();
 
   const onLeaderboardEventRef = useRef<(event: LeaderboardEventDto) => void>(() => {});
+  const onChatEventRef = useRef<(message: ChatMessageDto) => void>(() => {});
+  const onCommentaryEventRef = useRef<(event: CommentaryEventDto) => void>(() => {});
   const onReconnectedRef = useRef<() => void>(() => {});
 
   const handleLeaderboardEvent = useCallback((event: LeaderboardEventDto) => {
     onLeaderboardEventRef.current(event);
+  }, []);
+
+  const handleChatEvent = useCallback((message: ChatMessageDto) => {
+    onChatEventRef.current(message);
+  }, []);
+
+  const handleCommentaryEvent = useCallback((event: CommentaryEventDto) => {
+    onCommentaryEventRef.current(event);
   }, []);
 
   const handleReconnected = useCallback(() => {
@@ -62,6 +81,8 @@ export function MatchCentre({
 
   const { state, retry, refreshMatchSnapshot } = useMatchFeed('demo', {
     onLeaderboardEvent: handleLeaderboardEvent,
+    onChatEvent: handleChatEvent,
+    onCommentaryEvent: handleCommentaryEvent,
     onReconnected: handleReconnected,
   });
 
@@ -73,13 +94,37 @@ export function MatchCentre({
     onRefreshEligibility: refreshMatchSnapshot,
   });
 
+  const chat = useChat({
+    matchId: 'demo',
+    session,
+    onUnauthorized: clearSession,
+  });
+
+  const commentary = useCommentary('demo');
+  const ask = useAsk('demo');
+
   useEffect(() => {
     onLeaderboardEventRef.current = predictions.handleLeaderboardEvent;
   }, [predictions.handleLeaderboardEvent]);
 
   useEffect(() => {
-    onReconnectedRef.current = predictions.handleReconnected;
-  }, [predictions.handleReconnected]);
+    onChatEventRef.current = chat.handleChatEvent;
+  }, [chat.handleChatEvent]);
+
+  useEffect(() => {
+    onCommentaryEventRef.current = commentary.handleCommentaryEvent;
+  }, [commentary.handleCommentaryEvent]);
+
+  const onPredictionsReconnect = predictions.handleReconnected;
+  const onChatReconnect = chat.handleReconnected;
+  const onCommentaryReconnect = commentary.handleReconnected;
+  useEffect(() => {
+    onReconnectedRef.current = () => {
+      onPredictionsReconnect();
+      onChatReconnect();
+      onCommentaryReconnect();
+    };
+  }, [onPredictionsReconnect, onChatReconnect, onCommentaryReconnect]);
 
   const { match, displayScore, entries, connectionStatus, caughtUpNotice, error } = state;
   const statusInfo = STATUS_META[connectionStatus];
@@ -302,20 +347,73 @@ export function MatchCentre({
           </div>
         </section>
 
+        <nav className={styles.mobileJumpBar} aria-label="Match sections">
+          <a className={styles.jumpPill} href="#ask-panel">
+            Ask AI
+          </a>
+          <a className={styles.jumpPill} href="#chat-panel">
+            Chat
+          </a>
+          <a className={styles.jumpPill} href="#predict-panel">
+            Predict
+          </a>
+          <a className={styles.jumpPill} href="#feed-panel">
+            Balls
+          </a>
+        </nav>
+
         <div className={styles.areaSide}>
-          <PredictionsPanel
-            session={session}
-            nextPredictable={nextPredictable}
-            matchComplete={match?.matchComplete ?? false}
-            inningsComplete={match?.inningsComplete ?? false}
-            isConnectionReady={isConnectionReady}
-            myState={predictions.myState}
-            onSubmit={predictions.submitPrediction}
-            onSignInRequested={requestSignInFromMatch}
-            onRetryHistory={() => {
-              void predictions.refreshMyPredictions();
-            }}
+          <AskPanel
+            id="ask-panel"
+            question={ask.question}
+            lastQuestion={ask.lastQuestion}
+            answer={ask.answer}
+            loading={ask.loading}
+            error={ask.error}
+            cooldownSeconds={ask.cooldownSeconds}
+            onQuestionChange={ask.setQuestion}
+            onAsk={ask.ask}
+            onRetry={ask.retry}
           />
+
+          <ChatPanel
+            id="chat-panel"
+            session={session}
+            isConnectionReady={isConnectionReady}
+            messages={chat.messages}
+            hasMore={chat.hasMore}
+            loading={chat.loading}
+            loadingOlder={chat.loadingOlder}
+            loadError={chat.loadError}
+            sending={chat.sending}
+            feedback={chat.feedback}
+            cooldownSeconds={chat.cooldownSeconds}
+            announcement={chat.announcement}
+            draft={chat.draft}
+            onDraftChange={chat.setDraft}
+            onSend={chat.sendMessage}
+            onLoadOlder={chat.loadOlder}
+            onRetryLoad={() => {
+              void chat.refreshLatestHistory();
+            }}
+            onSignInRequested={requestSignInFromMatch}
+          />
+
+          <div id="predict-panel">
+            <PredictionsPanel
+              session={session}
+              nextPredictable={nextPredictable}
+              matchComplete={match?.matchComplete ?? false}
+              inningsComplete={match?.inningsComplete ?? false}
+              isConnectionReady={isConnectionReady}
+              myState={predictions.myState}
+              onSubmit={predictions.submitPrediction}
+              onSignInRequested={requestSignInFromMatch}
+              onRetryHistory={() => {
+                void predictions.refreshMyPredictions();
+              }}
+            />
+          </div>
 
           <LeaderboardPanel
             boardState={predictions.boardState}
@@ -326,7 +424,11 @@ export function MatchCentre({
           />
         </div>
 
-        <section className={`${styles.card} ${styles.areaFeed}`} aria-labelledby="feed-heading">
+        <section
+          id="feed-panel"
+          className={`${styles.card} ${styles.areaFeed}`}
+          aria-labelledby="feed-heading"
+        >
           <div className={styles.cardHeader}>
             <h2 id="feed-heading" className={styles.cardTitle}>
               Recent deliveries
@@ -369,6 +471,16 @@ export function MatchCentre({
                         </span>
                       </div>
                       <p className={styles.feedMeta}>{desc.meta}</p>
+                      {commentary.linesBySeq[ball.seq] ? (
+                        <p className={styles.commentaryLine}>
+                          <span className={styles.commentaryBadge}>AI</span>{' '}
+                          {commentary.linesBySeq[ball.seq]}
+                        </p>
+                      ) : commentary.statusBySeq[ball.seq] === 'failed' ? (
+                        <p className={styles.commentaryPending}>AI commentary unavailable</p>
+                      ) : (
+                        <p className={styles.commentaryPending}>No commentary available yet</p>
+                      )}
                       <div className={styles.feedTagsRow}>
                         <span className={styles.feedTag}>
                           {ball.innings === 1 ? '1st Inn' : '2nd Inn'} · Over {ball.over}

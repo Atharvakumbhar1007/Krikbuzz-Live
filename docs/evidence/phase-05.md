@@ -92,3 +92,11 @@ Inside the simulator's `runTick` transaction (after inserting the ball and **bef
 - **Deployed 50-client verification:** **Pending** — local loopback results are explicitly labelled `env=local`; no external staging URL is authorized.
 - **GitHub Actions CI:** **Not observed** (no push performed).
 - **Phase 06+:** Moderated chat and AI commentary/Ask are intentionally not started.
+
+## Independent review of Phase 05 (21 December 2026 — recorded separately)
+
+- **Verdict:** Approved locally on 21 December 2026. Live deployment verification remains pending.
+- **Environment & checks:** Reused installed dependencies after matching `package.json` and `package-lock.json`. Build, lint, typecheck, migration rerun, smoke, `42` unit/contract tests, and `25` real PostgreSQL integration tests passed.
+- **Two-browser UI:** Chromium at `360` and `1366` px accepted two independent over 2 picks (`201` each). Both screens displayed `Aarav 10` and `Tara 0` after settlement without page refresh.
+- **Local 50-client × 30-ball probe:** `1,500/1,500` received, zero misses/duplicates/ordering issues/REST mismatches, all `50` clients received standings. Latency ms: `min=2`, `avg=8`, `p50=7`, `p95=20`, `p99=27`, `max=29`. Generation gaps: `2480–2534 ms`. Ten reconnect clients passed.
+- **Prior local run preserved above** (`avg=44 ms`, `max=90 ms`, gaps `2452–2546 ms`).
