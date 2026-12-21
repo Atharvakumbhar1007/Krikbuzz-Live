@@ -1,0 +1,249 @@
+import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import type pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { loadEnvFileIfPresent, validatePostgresUrl } from '../../server/config.js';
+import { runMigrations } from '../../server/db/migrate.js';
+import { checkDatabaseReady, createPool } from '../../server/db/pool.js';
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const SAFE_SCHEMA_NAME = /^test_kb_[0-9a-f]{16}$/;
+
+function assertSafeTestDatabaseUrl(raw: string | undefined): string {
+  if (!raw || raw.trim().length === 0) {
+    throw new Error(
+      'TEST_DATABASE_URL is required for PostgreSQL integration tests. Refusing to fall back to DATABASE_URL.',
+    );
+  }
+  const validated = validatePostgresUrl(raw, 'TEST_DATABASE_URL');
+  const parsed = new URL(validated);
+  const hostname = parsed.hostname.toLowerCase();
+  const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, '')).toLowerCase();
+
+  if (!LOOPBACK_HOSTS.has(hostname)) {
+    throw new Error(
+      `Refusing to run integration tests against non-loopback host "${hostname}". Use a local PostgreSQL test database.`,
+    );
+  }
+  if (/prod|production|staging/.test(dbName)) {
+    throw new Error(
+      `Refusing to run integration tests against database "${dbName}".`,
+    );
+  }
+  if (!dbName.includes('test')) {
+    throw new Error(
+      `Refusing to run integration tests against database "${dbName}". Database name must include "test".`,
+    );
+  }
+  return validated;
+}
+
+function createSchemaName(): string {
+  const name = `test_kb_${randomBytes(8).toString('hex')}`;
+  if (!SAFE_SCHEMA_NAME.test(name)) {
+    throw new Error('Generated schema name failed safety validation.');
+  }
+  return name;
+}
+
+async function withIsolatedSchema<T>(
+  pool: pg.Pool,
+  fn: (client: pg.PoolClient, schemaName: string) => Promise<T>,
+): Promise<T> {
+  const schemaName = createSchemaName();
+  const client = await pool.connect();
+  try {
+    await client.query(`CREATE SCHEMA "${schemaName}"`);
+    await client.query(`SET search_path TO "${schemaName}"`);
+    return await fn(client, schemaName);
+  } finally {
+    try {
+      await client.query('SET search_path TO public');
+    } catch {
+      // Ignore if connection is broken; drop still runs via pool below if needed.
+    }
+    try {
+      if (SAFE_SCHEMA_NAME.test(schemaName)) {
+        await pool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+      }
+    } finally {
+      client.release();
+    }
+  }
+}
+
+let testDatabaseUrl: string;
+let pool: pg.Pool;
+
+beforeAll(() => {
+  loadEnvFileIfPresent();
+  testDatabaseUrl = assertSafeTestDatabaseUrl(process.env.TEST_DATABASE_URL);
+  pool = createPool({
+    connectionString: testDatabaseUrl,
+    max: 4,
+    connectionTimeoutMillis: 5000,
+  });
+});
+
+afterAll(async () => {
+  if (pool) {
+    await pool.end();
+  }
+});
+
+describe('PostgreSQL foundation integration tests', () => {
+  it('reports readiness via SELECT 1 on a real PostgreSQL connection', async () => {
+    const ready = await checkDatabaseReady(pool, 2000);
+    expect(ready).toBe(true);
+  });
+
+  it('applies fresh migrations, skips on rerun, and persists data after reconnect', async () => {
+    await withIsolatedSchema(pool, async (client, schemaName) => {
+      const firstRun = await runMigrations({ client });
+      expect(firstRun.applied).toEqual(['001_foundation.sql']);
+      expect(firstRun.skipped).toEqual([]);
+      expect(firstRun.total).toBe(1);
+
+      const secondRun = await runMigrations({ client });
+      expect(secondRun.applied).toEqual([]);
+      expect(secondRun.skipped).toEqual(['001_foundation.sql']);
+      expect(secondRun.total).toBe(1);
+
+      const inserted = await client.query<{
+        id: string;
+        role: string;
+        created_at: Date;
+      }>(
+        `INSERT INTO users (email, display_name, password_hash)
+         VALUES ($1, $2, $3)
+         RETURNING id, role, created_at`,
+        ['fan.one@example.com', 'Fan One', 'argon2id-test-placeholder'],
+      );
+      expect(inserted.rows).toHaveLength(1);
+      expect(inserted.rows[0]?.role).toBe('fan');
+      expect(inserted.rows[0]?.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      );
+      expect(inserted.rows[0]?.created_at).toBeInstanceOf(Date);
+
+      // Reconnect with a completely fresh Pool and verify persistence.
+      const reconnectPool = createPool({ connectionString: testDatabaseUrl, max: 1 });
+      try {
+        const reconnectedClient = await reconnectPool.connect();
+        try {
+          await reconnectedClient.query(`SET search_path TO "${schemaName}"`);
+          const found = await reconnectedClient.query<{ email: string; role: string }>(
+            'SELECT email, role FROM users WHERE email = $1',
+            ['fan.one@example.com'],
+          );
+          expect(found.rows).toEqual([{ email: 'fan.one@example.com', role: 'fan' }]);
+
+          const ledger = await reconnectedClient.query<{ version: string; filename: string }>(
+            'SELECT version, filename FROM schema_migrations',
+          );
+          expect(ledger.rows).toEqual([{ version: '001', filename: '001_foundation.sql' }]);
+        } finally {
+          reconnectedClient.release();
+        }
+      } finally {
+        await reconnectPool.end();
+      }
+    });
+  });
+
+  it('rejects duplicate normalized email, unnormalized email, and invalid role', async () => {
+    await withIsolatedSchema(pool, async (client) => {
+      await runMigrations({ client });
+
+      await client.query(
+        `INSERT INTO users (email, display_name, password_hash)
+         VALUES ($1, $2, $3)`,
+        ['duplicate@example.com', 'First User', 'hash-placeholder'],
+      );
+
+      await expect(
+        client.query(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)`,
+          ['duplicate@example.com', 'Second User', 'hash-placeholder'],
+        ),
+      ).rejects.toMatchObject({ code: '23505' });
+
+      await expect(
+        client.query(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)`,
+          ['UpperCase@Example.com', 'Mixed Case', 'hash-placeholder'],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+
+      await expect(
+        client.query(
+          `INSERT INTO users (email, display_name, password_hash, role)
+           VALUES ($1, $2, $3, $4)`,
+          ['badrole@example.com', 'Bad Role', 'hash-placeholder', 'superadmin'],
+        ),
+      ).rejects.toMatchObject({ code: '23514' });
+    });
+  });
+
+  it('rolls back a deliberately failing migration completely without recording it in ledger', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-migrations-'));
+    try {
+      await writeFile(
+        path.join(tempDir, '001_initial.sql'),
+        'CREATE TABLE sample_ok (id integer PRIMARY KEY);',
+        'utf8',
+      );
+      await writeFile(
+        path.join(tempDir, '002_deliberate_failure.sql'),
+        `CREATE TABLE should_rollback (
+  id integer PRIMARY KEY
+);
+INSERT INTO should_rollback (id) VALUES (1);
+INSERT INTO should_rollback (id) VALUES (1);`,
+        'utf8',
+      );
+
+      await withIsolatedSchema(pool, async (client, schemaName) => {
+        await expect(runMigrations({ client, migrationsDir: tempDir })).rejects.toMatchObject({
+          code: '23505',
+        });
+
+        // Verify the connection remains usable outside an aborted transaction block.
+        await client.query('INSERT INTO sample_ok (id) VALUES ($1)', [42]);
+        const persisted = await client.query<{ id: number }>('SELECT id FROM sample_ok');
+        expect(persisted.rows).toEqual([{ id: 42 }]);
+
+        const ledger = await client.query<{ version: string }>(
+          'SELECT version FROM schema_migrations ORDER BY version ASC',
+        );
+        expect(ledger.rows).toEqual([{ version: '001' }]);
+
+        const rolledBackTable = await client.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+             FROM information_schema.tables
+             WHERE table_schema = $1 AND table_name = 'should_rollback'
+           ) AS exists`,
+          [schemaName],
+        );
+        expect(rolledBackTable.rows[0]?.exists).toBe(false);
+
+        const initialTable = await client.query<{ exists: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+             FROM information_schema.tables
+             WHERE table_schema = $1 AND table_name = 'sample_ok'
+           ) AS exists`,
+          [schemaName],
+        );
+        expect(initialTable.rows[0]?.exists).toBe(true);
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});

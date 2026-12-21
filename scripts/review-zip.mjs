@@ -1,0 +1,267 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-01-Review.zip');
+
+// Explicit allowlist of reviewed Phase 01 files.
+const ALLOWLIST = [
+  '.env.example',
+  '.gitattributes',
+  '.github/workflows/ci.yml',
+  '.gitignore',
+  'PROGRESS.md',
+  'PROJECT_CONTEXT.md',
+  'README.md',
+  'client/index.html',
+  'client/src/App.module.css',
+  'client/src/App.tsx',
+  'client/src/healthClient.ts',
+  'client/src/main.tsx',
+  'compose.yaml',
+  'docs/PHASE_01.md',
+  'docs/evidence/phase-01.md',
+  'eslint.config.js',
+  'migrations/001_foundation.sql',
+  'package-lock.json',
+  'package.json',
+  'scripts/dev.mjs',
+  'scripts/review-zip.mjs',
+  'scripts/smoke.mjs',
+  'scripts/start.mjs',
+  'server/app.ts',
+  'server/config.ts',
+  'server/db/migrate.ts',
+  'server/db/pool.ts',
+  'server/main.ts',
+  'shared/contracts.ts',
+  'tests/contract/health.test.ts',
+  'tests/contract/healthClient.test.ts',
+  'tests/integration/db.test.ts',
+  'tsconfig.json',
+  'tsconfig.server.json',
+  'tsconfig.tests.json',
+  'vite.config.ts',
+  'vitest.config.ts',
+  'vitest.integration.config.ts',
+].sort();
+
+const FORBIDDEN_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'dist-server',
+  'coverage',
+  'pgdata',
+  'logs',
+  '.vscode',
+  '.idea',
+]);
+
+const FORBIDDEN_EXTENSIONS = ['.zip', '.log', '.dump', '.bak', '.tsbuildinfo', '.pem', '.key'];
+
+const SECRET_PATTERNS = [
+  { name: 'private_key_block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  { name: 'api_key_prefix', re: /\b(?:sk-|gsk_)[A-Za-z0-9_-]{20,}/ },
+  { name: 'aws_access_key', re: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'github_token', re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/ },
+  { name: 'vite_secret_var', re: /\bVITE_[A-Z0-9_]*(?:DB|DATABASE|POSTGRES|PASSWORD|SECRET|TOKEN|KEY)\b/ },
+  { name: 'hex_postgres_password', re: /postgres(?:ql)?:\/\/[^:\s]+:[0-9a-f]{32,}@/i },
+];
+
+const ENV_EXAMPLE_PLACEHOLDER_PATTERNS = [
+  /^POSTGRES_PASSWORD=(.+)$/m,
+  /^DATABASE_URL=(.+)$/m,
+  /^TEST_DATABASE_URL=(.+)$/m,
+];
+
+function assertSafeAllowlistedPath(relPath) {
+  if (relPath.startsWith('/') || relPath.includes('..') || relPath.includes('\\')) {
+    throw new Error(`Unsafe archive path rejected: ${relPath}`);
+  }
+  const parts = relPath.split('/');
+  const base = parts[parts.length - 1] ?? '';
+
+  if (base === '.env' || (base.startsWith('.env.') && base !== '.env.example')) {
+    throw new Error(`Private environment file rejected: ${relPath}`);
+  }
+  for (const segment of parts) {
+    if (FORBIDDEN_SEGMENTS.has(segment)) {
+      throw new Error(`Forbidden directory segment rejected: ${relPath}`);
+    }
+  }
+  for (const ext of FORBIDDEN_EXTENSIONS) {
+    if (relPath.toLowerCase().endsWith(ext)) {
+      throw new Error(`Forbidden file extension rejected: ${relPath}`);
+    }
+  }
+}
+
+function collectLocalSecretsForLeakCheck() {
+  const secrets = new Set();
+  const envPath = path.join(rootDir, '.env');
+  if (!existsSync(envPath)) {
+    return [];
+  }
+  const text = readFileSync(envPath, 'utf8');
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIndex = trimmed.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = trimmed.slice(0, eqIndex).trim();
+    const val = trimmed.slice(eqIndex + 1).trim();
+    if (!val) continue;
+    if (/PASSWORD|SECRET|TOKEN|API_KEY/i.test(key) && val.length >= 8) {
+      secrets.add(val);
+    }
+    if (/DATABASE_URL/i.test(key)) {
+      try {
+        const parsed = new URL(val);
+        if (parsed.password && parsed.password.length >= 8) {
+          secrets.add(decodeURIComponent(parsed.password));
+          secrets.add(parsed.password);
+        }
+      } catch {
+        // Ignore unparseable local URL during leak scan.
+      }
+    }
+  }
+  return Array.from(secrets);
+}
+
+function validateEnvExample(content) {
+  for (const pattern of ENV_EXAMPLE_PLACEHOLDER_PATTERNS) {
+    const match = pattern.exec(content);
+    if (!match || !match[1]) {
+      throw new Error('Expected placeholder entry missing in .env.example');
+    }
+    if (!match[1].includes('replace_with_')) {
+      throw new Error('.env.example must contain safe placeholder values only');
+    }
+  }
+}
+
+function scanFiles(files) {
+  const localSecrets = collectLocalSecretsForLeakCheck();
+  for (const relPath of files) {
+    assertSafeAllowlistedPath(relPath);
+    const fullPath = path.join(rootDir, relPath);
+    if (!existsSync(fullPath)) {
+      throw new Error(`Allowlisted file missing: ${relPath}`);
+    }
+    const content = readFileSync(fullPath, 'utf8');
+    if (relPath === '.env.example') {
+      validateEnvExample(content);
+    }
+    for (const secret of localSecrets) {
+      if (content.includes(secret)) {
+        throw new Error(`Secret leak detected in ${relPath} (value redacted)`);
+      }
+    }
+    if (relPath === 'package-lock.json') {
+      continue;
+    }
+    for (const pattern of SECRET_PATTERNS) {
+      if (pattern.re.test(content)) {
+        throw new Error(`Security scan failed for ${relPath}: matched ${pattern.name}`);
+      }
+    }
+  }
+}
+
+function createAndVerifyZipWindows(files) {
+  const listLiteral = files.map((f) => `'${f.replace(/'/g, "''")}'`).join(',');
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$root = '${rootDir.replace(/'/g, "''")}'
+$zipPath = '${outputZipPath.replace(/'/g, "''")}'
+if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+$zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+try {
+  $list = @(${listLiteral})
+  foreach ($rel in $list) {
+    $src = Join-Path $root ($rel -replace '/', '\\')
+    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $src, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+  }
+} finally {
+  $zip.Dispose()
+}
+$verify = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+  $verify.Entries | Sort-Object FullName | ForEach-Object { '{0}|{1}' -f $_.FullName, $_.Length }
+} finally {
+  $verify.Dispose()
+}
+`;
+  return execFileSync('powershell.exe', ['-NoProfile', '-Command', psScript], {
+    encoding: 'utf8',
+  });
+}
+
+function createAndVerifyZipPosix(files) {
+  const pyScript = `
+import json, os, sys, zipfile
+root, out_path = sys.argv[1], sys.argv[2]
+files = json.loads(sys.argv[3])
+if os.path.exists(out_path):
+    os.remove(out_path)
+with zipfile.ZipFile(out_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+    for rel in files:
+        zf.write(os.path.join(root, rel), arcname=rel)
+with zipfile.ZipFile(out_path, 'r') as zf:
+    for info in sorted(zf.infolist(), key=lambda i: i.filename):
+        print(f"{info.filename}|{info.file_size}")
+`;
+  return execFileSync('python3', ['-c', pyScript, rootDir, outputZipPath, JSON.stringify(files)], {
+    encoding: 'utf8',
+  });
+}
+
+function verifyArchiveListing(listingText, expectedFiles) {
+  const lines = listingText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const actualEntries = [];
+  for (const line of lines) {
+    const sep = line.indexOf('|');
+    if (sep <= 0) {
+      throw new Error(`Malformed archive listing line: ${line}`);
+    }
+    const entryName = line.slice(0, sep);
+    const sizeText = line.slice(sep + 1);
+    assertSafeAllowlistedPath(entryName);
+    actualEntries.push({ entryName, size: Number(sizeText) });
+  }
+
+  const actualNames = actualEntries.map((e) => e.entryName).sort();
+  if (actualNames.length !== expectedFiles.length) {
+    throw new Error(`Archive entry count mismatch: expected=${expectedFiles.length} actual=${actualNames.length}`);
+  }
+  for (let i = 0; i < expectedFiles.length; i += 1) {
+    if (actualNames[i] !== expectedFiles[i]) {
+      throw new Error(`Archive mismatch at index ${i}: expected=${expectedFiles[i]} actual=${actualNames[i]}`);
+    }
+  }
+  return actualEntries;
+}
+
+scanFiles(ALLOWLIST);
+const listing =
+  process.platform === 'win32'
+    ? createAndVerifyZipWindows(ALLOWLIST)
+    : createAndVerifyZipPosix(ALLOWLIST);
+const verifiedEntries = verifyArchiveListing(listing, ALLOWLIST);
+const archiveBytes = statSync(outputZipPath).size;
+
+process.stdout.write(`REVIEW_ZIP_OK path=${outputZipPath}\n`);
+process.stdout.write(`FILE_COUNT=${verifiedEntries.length} ARCHIVE_BYTES=${archiveBytes}\n`);
+process.stdout.write('SECURITY_CHECK=PASS (.env.example placeholders verified, 0 secrets or excluded files)\n');
+for (const entry of verifiedEntries) {
+  process.stdout.write(`${String(entry.size).padStart(8)}  ${entry.entryName}\n`);
+}

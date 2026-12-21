@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: krikbuzz_ci
+          POSTGRES_PASSWORD: ci_disposable_password
+          POSTGRES_DB: krikbuzz_dev
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U krikbuzz_ci -d krikbuzz_dev"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://krikbuzz_ci:ci_disposable_password@127.0.0.1:5432/krikbuzz_dev
+      TEST_DATABASE_URL: postgresql://krikbuzz_ci:ci_disposable_password@127.0.0.1:5432/krikbuzz_test
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Create isolated test database
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE krikbuzz_test;"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run contract tests
+        run: npm test -- --run
+
+      - name: Run migrations twice against dev database
+        run: |
+          npm run db:migrate
+          second_output="$(npm run db:migrate)"
+          echo "$second_output"
+          echo "$second_output" | grep -q "applied=0"
+
+      - name: Run PostgreSQL integration tests
+        run: npm run test:integration
+
+      - name: Build client and server
+        run: npm run build
+
+      - name: Run compiled migration check (no tsx)
+        run: node dist-server/server/db/migrate.js
+
+      - name: Run production smoke test
+        run: npm run smoke

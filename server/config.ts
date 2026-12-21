@@ -1,0 +1,168 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+
+export class ConfigError extends Error {
+  public readonly issues: string[];
+
+  constructor(issues: string[]) {
+    super(`Invalid configuration: ${issues.join('; ')}`);
+    this.name = 'ConfigError';
+    this.issues = issues;
+  }
+}
+
+const nodeEnvSchema = z.enum(['development', 'test', 'production']);
+const logLevelSchema = z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
+
+export interface AppConfig {
+  readonly NODE_ENV: z.infer<typeof nodeEnvSchema>;
+  readonly HOST: string;
+  readonly PORT: number;
+  readonly LOG_LEVEL: z.infer<typeof logLevelSchema>;
+  readonly DATABASE_URL?: string;
+  readonly DB_POOL_MAX: number;
+  readonly DB_CONNECT_TIMEOUT_MS: number;
+  readonly READY_TIMEOUT_MS: number;
+}
+
+export function loadEnvFileIfPresent(envPath = path.resolve(process.cwd(), '.env')): void {
+  if (existsSync(envPath)) {
+    process.loadEnvFile(envPath);
+  }
+}
+
+function parseStrictInt(
+  raw: string | undefined,
+  field: string,
+  defaultValue: number,
+  min: number,
+  max: number,
+  issues: string[],
+): number {
+  if (raw === undefined) {
+    return defaultValue;
+  }
+  if (!/^\d+$/.test(raw)) {
+    issues.push(`${field} must be an integer between ${min} and ${max}`);
+    return defaultValue;
+  }
+  const parsed = Number(raw);
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    issues.push(`${field} must be an integer between ${min} and ${max}`);
+    return defaultValue;
+  }
+  return parsed;
+}
+
+export function validatePostgresUrl(raw: string, field: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new ConfigError([`${field} must be a valid URL`]);
+  }
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new ConfigError([`${field} must use postgres:// or postgresql:// scheme`]);
+  }
+  if (!parsed.hostname) {
+    throw new ConfigError([`${field} must include a hostname`]);
+  }
+  const dbName = parsed.pathname.replace(/^\/+/, '');
+  if (!dbName) {
+    throw new ConfigError([`${field} must include a database name`]);
+  }
+  return raw;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const issues: string[] = [];
+
+  const envResult = nodeEnvSchema.safeParse(env.NODE_ENV ?? 'development');
+  if (!envResult.success) {
+    issues.push('NODE_ENV must be one of development, test, production');
+  }
+  const nodeEnv = envResult.success ? envResult.data : 'development';
+
+  const logLevelResult = logLevelSchema.safeParse(env.LOG_LEVEL ?? 'info');
+  if (!logLevelResult.success) {
+    issues.push('LOG_LEVEL must be a valid Pino log level');
+  }
+  const logLevel = logLevelResult.success ? logLevelResult.data : 'info';
+
+  const port = parseStrictInt(env.PORT, 'PORT', 3000, 1, 65535, issues);
+  const dbPoolMax = parseStrictInt(env.DB_POOL_MAX, 'DB_POOL_MAX', 10, 1, 50, issues);
+  const dbConnectTimeoutMs = parseStrictInt(
+    env.DB_CONNECT_TIMEOUT_MS,
+    'DB_CONNECT_TIMEOUT_MS',
+    5000,
+    500,
+    30000,
+    issues,
+  );
+  const readyTimeoutMs = parseStrictInt(
+    env.READY_TIMEOUT_MS,
+    'READY_TIMEOUT_MS',
+    2000,
+    200,
+    10000,
+    issues,
+  );
+
+  const rawHost = env.HOST;
+  const host =
+    rawHost !== undefined && rawHost.trim().length > 0
+      ? rawHost.trim()
+      : nodeEnv === 'production'
+        ? '0.0.0.0'
+        : '127.0.0.1';
+
+  if (rawHost !== undefined && rawHost.trim().length === 0) {
+    issues.push('HOST must not be empty');
+  }
+
+  let databaseUrl: string | undefined;
+  if (env.DATABASE_URL !== undefined) {
+    if (env.DATABASE_URL.length === 0) {
+      issues.push('DATABASE_URL must not be empty when set');
+    } else {
+      try {
+        databaseUrl = validatePostgresUrl(env.DATABASE_URL, 'DATABASE_URL');
+      } catch (error) {
+        if (error instanceof ConfigError) {
+          issues.push(...error.issues);
+        } else {
+          issues.push('DATABASE_URL is invalid');
+        }
+      }
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new ConfigError(issues);
+  }
+
+  const baseConfig: AppConfig = {
+    NODE_ENV: nodeEnv,
+    HOST: host,
+    PORT: port,
+    LOG_LEVEL: logLevel,
+    DB_POOL_MAX: dbPoolMax,
+    DB_CONNECT_TIMEOUT_MS: dbConnectTimeoutMs,
+    READY_TIMEOUT_MS: readyTimeoutMs,
+  };
+
+  if (databaseUrl !== undefined) {
+    return { ...baseConfig, DATABASE_URL: databaseUrl };
+  }
+
+  return baseConfig;
+}
+
+export function requireDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const raw = env.DATABASE_URL;
+  if (!raw) {
+    throw new ConfigError(['DATABASE_URL is required']);
+  }
+  return validatePostgresUrl(raw, 'DATABASE_URL');
+}

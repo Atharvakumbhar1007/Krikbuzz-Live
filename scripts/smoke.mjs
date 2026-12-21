@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const serverEntry = path.join(rootDir, 'dist-server', 'server', 'main.js');
+const envPath = path.join(rootDir, '.env');
+
+if (existsSync(envPath)) {
+  process.loadEnvFile(envPath);
+}
+
+if (!existsSync(serverEntry)) {
+  process.stderr.write('Compiled server not found at dist-server/server/main.js. Run npm run build first.\n');
+  process.exit(1);
+}
+
+function getAvailablePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        server.close(() => reject(new Error('Could not resolve ephemeral port.')));
+        return;
+      }
+      const { port } = address;
+      server.close((err) => {
+        if (err) {
+          reject(err);
+        } else {
+          resolve(port);
+        }
+      });
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForHealth(baseUrl, child, deadlineMs) {
+  const start = Date.now();
+  while (Date.now() - start < deadlineMs) {
+    if (child.exitCode !== null) {
+      throw new Error(`Server exited early with code ${child.exitCode}`);
+    }
+    try {
+      const res = await fetch(`${baseUrl}/api/health`);
+      if (res.ok) {
+        return;
+      }
+    } catch {
+      // Retry until deadline.
+    }
+    await sleep(150);
+  }
+  throw new Error(`Timed out waiting for ${baseUrl}/api/health after ${deadlineMs}ms`);
+}
+
+function terminateChild(child) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || !child.pid) {
+      resolve();
+      return;
+    }
+
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+
+    child.once('exit', done);
+
+    const timer = setTimeout(() => {
+      if (child.exitCode === null && child.pid) {
+        if (process.platform === 'win32') {
+          const killer = spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], {
+            stdio: 'ignore',
+            windowsHide: true,
+          });
+          killer.once('exit', () => resolve());
+          killer.once('error', () => resolve());
+        } else {
+          child.kill('SIGKILL');
+          resolve();
+        }
+      } else {
+        resolve();
+      }
+    }, 3000);
+
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+}
+
+async function run() {
+  const port = await getAvailablePort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [serverEntry], {
+    cwd: rootDir,
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      LOG_LEVEL: 'error',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+
+  let stderrBuffer = '';
+  child.stderr.on('data', (chunk) => {
+    stderrBuffer += chunk.toString('utf8');
+  });
+
+  try {
+    await waitForHealth(baseUrl, child, 15000);
+
+    // 1. Strict health liveness check
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200, 'Expected /api/health status 200');
+    assert.match(healthRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const healthText = await healthRes.text();
+    assert.equal(healthText, '{"status":"ok"}', 'Expected exact health JSON body');
+
+    // 2. Database readiness check
+    const readyRes = await fetch(`${baseUrl}/api/ready`);
+    assert.equal(readyRes.status, 200, 'Expected /api/ready status 200 (ensure PostgreSQL is running and DATABASE_URL is set)');
+    assert.match(readyRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const readyText = await readyRes.text();
+    assert.equal(readyText, '{"status":"ready"}', 'Expected exact ready JSON body');
+
+    // 3. Built client root HTML
+    const rootRes = await fetch(`${baseUrl}/`);
+    assert.equal(rootRes.status, 200, 'Expected / status 200');
+    assert.match(rootRes.headers.get('content-type') ?? '', /^text\/html\b/);
+    const html = await rootRes.text();
+    assert.match(html, /<div id="root"><\/div>/, 'Expected root mount container in HTML');
+
+    // 4. Referenced built JS asset
+    const assetMatch = /src="(\/assets\/[^"]+\.js)"/.exec(html);
+    assert.ok(assetMatch && assetMatch[1], 'Expected a referenced /assets/*.js script in index.html');
+    const assetPath = assetMatch[1];
+    const assetRes = await fetch(`${baseUrl}${assetPath}`);
+    assert.equal(assetRes.status, 200, `Expected ${assetPath} status 200`);
+    assert.match(assetRes.headers.get('content-type') ?? '', /(?:application|text)\/javascript\b/);
+    const assetBody = await assetRes.text();
+    assert.ok(assetBody.length > 0, 'Expected non-empty built JS asset');
+
+    // 5. SPA route fallback works for browser refresh
+    const spaRes = await fetch(`${baseUrl}/diagnostic/check`);
+    assert.equal(spaRes.status, 200, 'Expected SPA route fallback status 200');
+    assert.match(spaRes.headers.get('content-type') ?? '', /^text\/html\b/);
+    const spaHtml = await spaRes.text();
+    assert.match(spaHtml, /<div id="root"><\/div>/, 'Expected index.html for client route');
+
+    // 6. Unknown /api/* returns JSON 404 (not HTML)
+    const missingApiRes = await fetch(`${baseUrl}/api/does-not-exist`);
+    assert.equal(missingApiRes.status, 404, 'Expected missing API route status 404');
+    assert.match(missingApiRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const missingApiBody = await missingApiRes.json();
+    assert.equal(missingApiBody.code, 'NOT_FOUND');
+    assert.ok(typeof missingApiBody.message === 'string' && missingApiBody.message.length > 0);
+
+    // 7. /ws returns JSON 404 (not HTML)
+    const wsRes = await fetch(`${baseUrl}/ws`);
+    assert.equal(wsRes.status, 404, 'Expected /ws status 404 in Phase 01');
+    assert.match(wsRes.headers.get('content-type') ?? '', /^application\/json\b/);
+
+    // 8. Missing asset returns 404 (not HTML)
+    const missingAssetRes = await fetch(`${baseUrl}/assets/does-not-exist.js`);
+    assert.equal(missingAssetRes.status, 404, 'Expected missing asset status 404');
+    const missingAssetCt = missingAssetRes.headers.get('content-type') ?? '';
+    assert.ok(!missingAssetCt.includes('text/html'), 'Missing asset must not return HTML');
+
+    process.stdout.write(
+      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404, missingAsset=404\n`,
+    );
+  } catch (error) {
+    if (stderrBuffer.trim().length > 0) {
+      process.stderr.write(`Server stderr:\n${stderrBuffer.trim()}\n`);
+    }
+    throw error;
+  } finally {
+    await terminateChild(child);
+  }
+}
+
+run().catch((error) => {
+  process.stderr.write(`Smoke failed: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exitCode = 1;
+});

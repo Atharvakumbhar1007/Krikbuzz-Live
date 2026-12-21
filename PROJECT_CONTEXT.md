@@ -1,0 +1,172 @@
+# Krikbuzz Live | Project blueprint
+
+India AI Open 2026 · Full Stack Developer · Build · 21–27 December
+Authoritative requirements come from the assigned brief. Decisions below fill gaps and can change when organizer examples arrive. This is a plan. Check PROGRESS.md for evidence.
+
+## 1. What a fan should experience
+
+Open / and see the current demo score without signing in. A sticky score header shows batting team, runs/wickets, legal overs, target, run rate and connection status. A six-legal-ball strip retains extra deliveries. Below it show the opening batters, recent deliveries with commentary, then tabs for Live, Predict, Chat and Ask. Put the leaderboard next to the over prediction. Give each action a plain explanation when locked. Public viewers can watch. Ask for login at the first protected action, preserving context.
+
+Three useful details differentiate the product.
+
+- On reconnect, show “Caught up on 7 balls” and mark missed wickets from replay. Never animate an old wicket as a new one.
+- Explain a score change with the actual result, selected bucket and +10, +3 or +0. Show the exact next eligible over.
+- Under each answer show the innings, last included sequence and evidence from the scorecard. Distinguish unknown, tied and zero.
+
+Use original visual assets, fictional teams and a visible Simulated live label. At 360px prioritize readable tabular digits, contrast, touch targets, visible focus and no horizontal overflow. Never force-scroll a reader inspecting history. Provide skeleton, no balls yet, retry, reconnecting, stale and unavailable states. Announce meaningful score changes politely, combine replay announcements and respect reduced motion.
+
+## 2. Design and cost
+
+Use one npm project, Node.js 24 LTS, strict TypeScript, React + Vite, CSS modules, Fastify, ws (raw JSON), Zod, pg and numbered SQL migrations. Use Vitest, Fastify inject, real PostgreSQL integration tests, a Node ws probe and Playwright. No ORM, framework-specific socket protocol, separate frontend host, agent framework or vector store needed. Lock compatible versions. One production process serves the compiled SPA, /api and /ws on one port. Vite proxies both in development. Real PostgreSQL runs locally via Compose or a dedicated local database. Keep tests isolated.
+
+Flow for each tick
+
+1. Timer → short PostgreSQL transaction → delivery + match state + prediction settlement + queued commentary work.
+2. Commit → publish one serialized ball to local sockets immediately. Chat, standings and commentary use separate message types. No network AI in a tick.
+3. Async worker → model → validate → persist → broadcast commentary patch. The web client merges by match and seq.
+4. REST reads use persisted state. The browser stores the last contiguous cursor alongside the corresponding score, never separately.
+
+Use one always-on Node instance and nearby managed Postgres. Render Free can sleep after 15 minutes without inbound traffic, so do not promise an unattended demo there. First try available credits or an existing always-on host. Check pricing and ask before spending. Keep AI provider interchangeable. Start with Groq if account quotas fit, otherwise use another approved provider. Check daily tokens as well as requests. At 2.5s per ball the simulator emits 34,560 balls/day, 241,920/week. Never make a model call per viewer. Measure row and index growth daily. Do not silently purge history. See https://render.com/docs/free and https://console.groq.com/docs/rate-limits.
+
+## 3. Repository layout at completion
+
+    PROJECT_CONTEXT.md   PROGRESS.md   README.md   .env.example
+    package.json   package-lock.json   tsconfig.json   compose.yaml
+    client/   index.html   src/{main,App,features,components,styles,lib}
+    server/   app.ts   main.ts   config.ts   db/   auth/   matches/
+              cricket/   realtime/   predictions/   chat/   ai/
+    shared/   contracts.ts   cricket.ts
+    migrations/   scripts/   tests/{unit,integration,contract,e2e,load}
+    docs/   deployment.md   walkthrough.md   evidence/
+
+Create files only when they have a purpose. Keep cricket rules pure and independent of SQL, HTTP and timers. Separate app construction from listen/start for tests. Use explicit DTOs and a single transaction client per operation.
+
+## 4. Persistence plan
+
+Use UTC timestamptz, UUIDs for users and opaque ids, text match ids, integer runs and bounded safe numeric JSON cursors. Convert pg bigint strings deliberately. All child rows reference parents. Use checks for role, bucket, valid ball kinds, non-negative counts and wickets 0–10. Index references used for lookups. Numbered migrations and a migration ledger must survive restarts.
+
+| Relation | Essential columns and constraints |
+|---|---|
+| users | id PK, normalized email UNIQUE, display_name, password_hash, role fan or admin default fan, created_at |
+| sessions | token_hash PK, user_id FK, expires_at, revoked_at. Index expiry and user |
+| matches | id PK, title, cycle, last_seq, innings, current_state JSONB, next_ball_at, updated_at. The demo row is the write lock |
+| innings | PK (match_id,cycle,innings), batting_team, target, runs, wickets, legal_balls, ended_at |
+| players | id PK, team, name, batting_position, unique team and position |
+| balls | PK (match_id,seq), cycle, innings, over_no, legal_index_before, striker_id, non_striker_id, bowler_id, kind, bat_runs, extras, is_legal, is_wicket, dismissed_id, score_after JSONB, occurred_at. Index (match_id,cycle,innings,over_no,seq) |
+| predictions | UNIQUE (match_id,cycle,innings,over_no,user_id), bucket, actual_bucket, points nullable, created_at, settled_at. Index by user |
+| chat_messages | id PK, match_id, user_id, text, created_at. Index (match_id,created_at,id) |
+| commentary | PK and FK (match_id,seq), status, attempts, retry_at, line, model, source. Index pending jobs |
+| optional summaries | PK (match_id,cycle,innings), three validated highlights and source sequences |
+
+Derive standings from settled predictions with SUM grouped by user. Start with current cycle totals and stable ties by user id. Snapshot completed cycles in history. Derive batting totals by striker from bat_runs, never credit extras. Rebuild current_state by folding balls in tests. Avoid competing writable score totals. Update denormalized views in the same transaction. No raw tokens, passwords, questions or private emails in broadcast messages or logs.
+
+## 5. Contract and conventions
+
+Keep the following paths literal. Only the bodies and shapes in the assignment are fixed. Additional fields below are proposed. Use JSON, 200 for normal reads/login, 201 for creates, 400 malformed, 401 missing or invalid credentials, 403 wrong role, 404 unknown match, 409 duplicate or locked, 422 abuse, 429 rate limit, 503 unavailable dependency. Keep error bodies consistent with code and message. Never let an SPA fallback mask API errors.
+
+| Interface | Behavior |
+|---|---|
+| GET /api/health | 200 exactly {"status":"ok"} |
+| POST /api/auth/signup | {email,password,name} → {token,user}. Only fans. Reject role injection |
+| POST /api/auth/login | {email,password} → {token,user}. Generic failure. Public user has id,email,name,role only |
+| GET /api/matches | Public. Proposed {matches:[{id,title,cycle,innings,lastSeq,score,...}]} including demo and consistent snapshot cursor |
+| GET /api/matches/:id/balls?since=42 | Public {balls:[...]}. Strictly greater than 42, ascending, no silent limit. Default 0. Stream large arrays in internal pages to a fixed high-water mark |
+| GET /ws?matchId=demo&since=42 | WebSocket upgrade, public read only. Replay then live. No JWT in URL |
+| POST /api/matches/:id/predictions | Bearer. {innings,over,bucket} where bucket is "0-5", "6-10" or "11+". Return saved choice |
+| GET /api/matches/:id/leaderboard | Public {leaderboard:[{rank,userId,name,points}]} |
+| POST /api/matches/:id/chat | Bearer. {text}. Moderate before persistence and broadcast. Return accepted message |
+| POST /api/matches/:id/ask | {question} → {"answer":"..."}. Permit public read-only questions with request limits unless organizer requires auth |
+| POST /api/matches/:id/simulate | Bearer admin only. Ensure simulator running idempotently. Never spawn duplicate timers or reset history |
+
+Optional GET chat history by cursor, GET own predictions, GET scorecard, GET commentary updates and POST logout. Never require optional fields for the official requests. Reject negative, fractional, nonnumeric and unsafe cursors. For future cursors return a clearly documented resync error. Use server-side sessions with cryptographically random 32-byte tokens, store SHA-256 digests only, expiry and revocation. Check current role from DB on every protected operation. Hash passwords with Argon2id. Keep browser token in memory. Rate-limit auth and AI requests. Provision admins out of band only. Enforce HTTPS/WSS, origin allowlist for browser clients, permit originless public test clients, cap payloads and reject unsolicited socket writes. Review https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html.
+
+Example ball message, also the REST ball representation
+
+    {"type":"ball","matchId":"demo","seq":315,"cycle":2,"innings":1,"over":3,"kind":"wide","batRuns":0,"extras":1,"isLegal":false,"isWicket":false,"striker":"A Rao","bowler":"V Shah","score":{"runs":24,"wickets":1,"legalBalls":14,"overs":"2.2","runRate":10.29},"commentary":null}
+
+Add occurredAt and stable player ids. Commentary patches carry type commentary, ballSeq and line. Other event types chat and leaderboard never move the ball cursor. Re-fetch chat, leaderboard and recent commentary after reconnect.
+
+## 6. Cricket and predictions
+
+Proposed format is two 20-over innings with 11 players per side. End on 120 legal balls, ten wickets or a successful chase. A tie ends the match. Increment cycle and reset cricket state on the next tick, never reset seq. Simulate a documented subset of legal outcomes, dot, 1, 2, 3, 4, 6, bowled, single wide and single no-ball. Wides and no-balls add one extra and consume no legal ball. Track free hit after a no-ball through further illegal balls and exclude bowled on free hits. Rotate strike on odd bat runs and after six legal deliveries. Replace a dismissed batter before swapping at over end. Select a different bowler at over changes. Exclude unsupported dismissal combinations from generation.
+
+Overs display is floor(legalBalls/6) followed by a dot and the remainder. Run rate is 6 × runs / legalBalls, rounded only for display, zero before a legal ball. Example 1, wide, 4, no-ball, 0, 2, wicket, 0 gives 9/1 after 1.0, rate 9.00. All eight events have distinct seq.
+
+Use a due-time check with a row lock on demo, a 2.5s target and non-overlapping ticks. Allocate last_seq + 1 in the transaction. Persist PRNG state or use seeded fixtures for deterministic tests. Start automatically after migrations, even with zero sockets. On restart resume the last state immediately if overdue. Record actual gaps, late ticks and failures. Never fabricate deliveries during downtime.
+
+Prediction over numbers are one-based. Expose nextPredictable alongside the snapshot. During over 3 fans predict over 4. Between overs accept the upcoming unstarted over until its first delivery, even if that delivery is a wide. Open over 1 of the next innings as early as practical. Resolve current cycle on the server and allow an optional expectedCycle to reject stale UI writes. Predictions and ticks lock the same match row and check the first delivery inside that lock. One unique constraint is the last line of defense. Sum bat runs plus extras. Bucket indexes 0,1,2 yield 10 points for distance 0, 3 for distance 1 and 0 otherwise. Settle once with a conditional update on unset points. Publish standings after commit. Proposed rule for innings ending mid-over is to score a started final over on actual runs and void never-started overs. Confirm if the portal specifies other conventions.
+
+## 7. Replay and latency
+
+Register each socket as catching up BEFORE reading committed head H. Buffer broadcasts for that socket. Read since < seq ≤ H in order via indexed keyset pages. Discard duplicate buffered ids ≤ H, drain the rest in order and switch to live synchronously with no await between final drain and mode change. An ordered dispatcher compares its own cursor to the committed head periodically and fills missed post-commit publications from SQL. Do not let a new live ball bypass a missing seq. If the queue or ws.bufferedAmount exceeds budget, disconnect that slow consumer with retry guidance. Use heartbeat and cleanup. Never block other viewers on one socket.
+
+Client boot reads a snapshot and its cursor atomically, then subscribes from that cursor. A fresh scoreboard already includes the earlier deliveries. Fetch recent history separately for the feed without scoring it twice. Ignore duplicates, advance only for contiguous seq and reopen from the last contiguous value on a gap. Use exponential backoff with jitter and an upper bound. No fabricated score when offline.
+
+Probe 50 simultaneous raw sockets on the deployed URL for at least 30 live balls after all readers are ready. Compare all sequences with independent REST truth, including missing tails. Measure each arrival against server occurrence time using clock offset estimates with uncertainty, or a synchronized host. Record max as well as p50/p95/p99, zero gaps and duplicates, intervals and client count. A passing average cannot hide one late client. Mark uncertain timings inconclusive. Test reconnect separately after missing deliveries, with a forced tick mid-replay, slow readers and restart. Retain sanitized evidence and commit SHA.
+
+At 100,000 viewers, socket memory, TLS, egress, slow clients and reconnect storms likely dominate one SQL write every 2.5 seconds. A 500-byte ball alone is 50 MB per tick before framing, chat or AI. Serialize once, shard gateways, cap queues and stagger retries. Optional G1 uses one fenced writer, two gateways, Redis Pub/Sub after commit, per-match dedupe and SQL gap repair even when the last message is lost. Move rate limits to shared atomic storage. Test killing one gateway and dropping a publication. Redis is not the replay log. Never claim this capacity without measurement.
+
+## 8. AI and chat
+
+Commentary uses an actual model on every uncached supported outcome. For economy, pre-generate and validate one-line variants with the model for the finite simulator delivery types, keyed by all supplied fact fields and prompt version. Use ball-only facts, no player names unless supplied, no unrelated scores or speculation. Select an appropriate line for each seq, store provenance and associate it with that ball. Prefer fresh async generation per ball when quotas allow, with cached model lines for outages. Disclose reuse and check if fresh generation is required. Avoid passing a whole match or chat to the model. Reject unsupported numbers, invented names, wrong outcomes or multi-line responses. Use constrained phrase choices and verify against the event. Persist pending jobs with bounded retries and timeouts. Pending or failed commentary must be visible and counted. Handwritten text must never masquerade as AI output. Verify 100% coverage on the live run.
+
+Ask uses a model to select a strict allowlisted intent and parameters. No model SQL, tools or arbitrary code. Validate intent against the question and match scope. Run parameterized queries in one read snapshot, then construct the final answer in code from returned rows. Support top scorer including ties, current score, target, wickets, run rate, last over and batter runs. Example “Who is top scorer?” sums bat runs grouped by player through snapshot seq and returns all tied leaders. If no batting data or the user asks about tomorrow, weather, other matches or unsupported predictions, refuse plainly. Never use model-generated statistics. Test prompt injection, wrong names, ambiguous questions, ties and unsupported future results.
+
+For chat, validate trimmed length and plain text, check a rolling per-user limit across matches before any paid operation, reserve each attempt synchronously and reject the sixth in 10 seconds with 429 and Retry-After. Use an injectable clock. Apply local abuse checks plus a structured LLM moderation verdict for candidates, including Hindi and Hinglish. Known abuse or model rejection → 422, no insert or broadcast. Timeout or invalid verdict → 503, fail closed. Store accepted messages before broadcast. Render as text. Limit concurrent work independently of balls. Test allowed and abusive examples, burst concurrency and provider errors with fixtures, then record a real provider smoke result separately.
+
+## 9. Delivery and review gates
+
+| Phase | Date | Scope and evidence | Suggested commit |
+|---|---|---|---|
+| 01 | Dec 21 | Typed app, health, Postgres migration runner, CI and real smoke tests | chore: establish tested match centre foundation |
+| 02 | Dec 21 | Auth, sessions, fan/admin, protected simulator control, 401/403 and persistence | feat: enforce fan and admin permissions |
+| 03 | Dec 22 | Pure scoring, continuous demo, snapshots, since API, restart and boundary tests | feat: persist sequenced demo deliveries |
+| 04 | Dec 23 | Raw sockets, replay barrier, mobile live feed and first deployed 50-reader test | feat: replay missed balls before live updates |
+| 05 | Dec 24 | Predictions, lock races, all nine payout pairs, live standings and UI | feat: settle over predictions exactly once |
+| 06 | Dec 24 | Chat, rolling limits and AI moderation with real smoke check | feat: moderate and broadcast fan chat |
+| 07 | Dec 25 | Commentary, grounded Q&A, coverage and adversarial questions | feat: ground match answers and ball commentary |
+| 08 | Dec 26 | Mobile accessibility, all contract tests, deployment rehearsal, docs and load evidence | test: verify deployed match centre and recovery |
+| 09 | Dec 26–27 | Only if core passes, offline PWA scorecard, final retest and walkthrough | feat: show a timestamped offline scorecard |
+
+Phase 02 tests admin route middleware with an injected control in tests only. Register the production simulate endpoint when the actual simulator exists in 03. Check provider access and hosting feasibility on day one. Phase 04 preview is for early latency measurements. Complete the mandatory build even if bonuses are dropped. G2 can select three verifiable highlight seqs at innings end and render validated summaries. G1 only after a single instance passes. Push and voice are last. For PWA, cache static shell and public score snapshot only, label stale time, disable writes while offline and replay when online. Test offline reload and recovery. Do not cache tokens or authenticated responses.
+
+Judging coverage totals 100. Auth 10 → 02. Feed 12 → 03. Realtime 20 → 04. Predictions 15 → 05. Chat 10 → 06. AI 18 → 06/07. Engineering 15 → all phases. Bonus up to 30 depends on the evaluator.
+
+## 10. Release and defense
+
+Build via npm ci and npm run build. Apply migrations once before release. Start via npm start listening on the host PORT. Configure DATABASE_URL, trusted origin and server-only model credentials via host secrets. Keep a separate test database. Enable verified DB TLS where required. Check connection pool limits, logs, backups and forward-compatible rollback to the previous image. Test HTTPS, WSS upgrade, SPA refresh, two accounts, interrupted mobile network, model outages, persistence after restart, empty match, public demo and fresh clone setup. Watch simulator gaps, replay duration, socket count, delivery lag, moderation errors, AI coverage, quotas and storage. Avoid destructive rollback. README must include architecture, setup, env names only, curl and WS examples, scoring rules, evidence, known limits, AI use and live link. No published admin password.
+
+Target submission by 27 Dec noon IST to leave time for the walkthrough before the email deadline of 11:59 PM. Confirm time zone and portal cutoff. Proposed 20 minutes: 2 problem, 5 live demo including reconnect, 4 sequencing and scoring, 4 AI evidence and abuse, 3 scale and tradeoffs, 2 questions. Explain why persisted seq outlives a socket, why the model cannot author numerical answers and why fan-out becomes the first scaling concern.
+
+At every review provide changed files/diff, commands with exit codes, sanitized test output, manual observations and unresolved risks. A reviewer inspects actual code, checks negative cases, reproduces tests where possible and returns approval or a focused corrective prompt. Keep local evidence distinct from independent review and production results. Update both root documents without erasing decisions.
+
+## 11. Phase 01 implementation notes (21 December 2026)
+
+Actual runtime and locked package versions (root single-package npm project, `"type": "module"`):
+
+- Runtime/tooling: Node.js `v24.14.0` (`engines: ">=24.0.0"`), npm `11.9.0`, TypeScript `5.9.3` (kept `<6.1.0` for `typescript-eslint@8.76.0` peer compatibility), Vite `8.4.4`, `@vitejs/plugin-react` `6.3.1`, Vitest `5.1.2`, ESLint `10.17.0`, `@eslint/js` `10.0.1`, `typescript-eslint` `8.76.0`, `globals` `17.15.0`, `eslint-plugin-react-hooks` `7.1.1`, `eslint-plugin-react-refresh` `0.5.8`, `tsx` `4.23.16`, `@types/node` `24.19.5`, `@types/pg` `8.23.1`, `@types/react` `19.3.4`, `@types/react-dom` `19.3.0`.
+- Production dependencies: `react` `19.3.1`, `react-dom` `19.3.1`, `fastify` `5.12.10`, `@fastify/static` `11.0.0`, `pg` `8.23.1`, `zod` `4.6.7`.
+- Container database target: `postgres:17-alpine` in `compose.yaml` with named volume `pgdata`, loopback-only port `127.0.0.1:${POSTGRES_PORT:-5432}:5432`, and `pg_isready` healthcheck.
+
+Phase 01 layout and tooling adjustments:
+
+- Added `scripts/dev.mjs` (cross-platform Node launcher starting `tsx watch server/main.ts` and Vite, terminating both cleanly on exit/signal without Bash-only scripts or extra dependencies).
+- Added `vitest.config.ts` (contract tests in `tests/contract/**/*.test.ts`, excluding `tests/integration/**`) and `vitest.integration.config.ts` (real PostgreSQL tests in `tests/integration/**/*.test.ts`, `fileParallelism: false`).
+- Added `tsconfig.tests.json` (extends `tsconfig.server.json` with `noEmit: true`) so `npm run typecheck` checks client, server, and test files without emitting tests into `dist-server/`.
+- Client builds to `dist/client` (`emptyOutDir: true`) and server compiles to `dist-server/` so Vite never erases the compiled Node server.
+- No extra `.env` parser dependency: uses Node 24 built-in `process.loadEnvFile` only when `.env` exists, without overriding explicit environment variables.
+- Scripts: `dev`, `typecheck`, `lint`, `test`, `test:integration`, `db:migrate`, `build`, `build:client`, `build:server`, `start`, `smoke`, `review:zip`. Compiled migration command without `tsx`: `node dist-server/server/db/migrate.js`.
+
+Key Phase 01 decisions:
+
+- `GET /api/health` is strictly liveness (`200`, exact `{"status":"ok"}`, independent of DB).
+- `GET /api/ready` runs a bounded `SELECT 1 AS ok` (`200` `{"status":"ready"}` or sanitized `503` `{"code":"SERVICE_UNAVAILABLE","message":"Database is unavailable."}`).
+- `npm start` executes `node scripts/start.mjs` (cross-platform on Windows and Linux), forcing `NODE_ENV=production`, verifying built `dist/client/index.html` and `dist-server/server/main.js`, and importing `dist-server/server/main.js` in the same process. Explicit hosting-provider `PORT` overrides `.env`; `HOST` is optional in `.env.example` and defaults to `127.0.0.1` in development/test and `0.0.0.0` in production.
+- `@fastify/static` runs with `wildcard: false`; unknown `/api/*`, `/ws`, and missing assets return non-HTML JSON `404` responses, while valid GET/HEAD SPA routes fall back to `index.html`.
+- Migrations use a single `pg.PoolClient` with schema-scoped `pg_advisory_lock`, LF-normalized SHA-256 checksums, `schema_migrations` ledger, per-migration `BEGIN`/`COMMIT`/`ROLLBACK`, and dual path resolution for dev (`server/db/migrate.ts`) and compiled (`dist-server/server/db/migrate.js`).
+- `migrations/001_foundation.sql` creates only `users` with `gen_random_uuid()` UUID PK, unique normalized lowercase/trimmed `email` check, `display_name` check, non-empty `password_hash`, `role` defaulting to `'fan'` constrained to `('fan','admin')`, and UTC `timestamptz` `created_at`.
+- Integration tests read only `TEST_DATABASE_URL` (never falling back to `DATABASE_URL`), enforce loopback host and `"test"` in DB name (blocking `prod`/`production`/`staging`), create isolated `test_kb_<16-hex>` schemas, verify rollback using syntactically valid SQL triggering unique violation `23505` (leaving no table, no ledger entry, prior migration intact, and a usable connection), and drop only the validated schema created by that run.
+- Browser health-check lifecycle is encapsulated in `client/src/healthClient.ts` (`createHealthChecker`) with monotonic request sequencing, timeout classification, abort on dispose/unmount (covering initial and manual retry requests), and stale-response suppression; covered by 6 regression tests in `tests/contract/healthClient.test.ts`.
+- `npm run review:zip` (`scripts/review-zip.mjs`) builds and verifies `Krikbuzz-Live-Phase-01-Review.zip` from an explicit allowlist, validates `.env.example` placeholders, scans against local `.env` secrets and secret patterns without printing values, and verifies the resulting archive entries strictly match the allowlist.
+- Status after Phase 01 corrections (21 Dec 2026): **locally verified** on PostgreSQL `17.12` (Docker Desktop Linux engine running). Independent Principal Architect review results are recorded separately in `PROGRESS.md` and `docs/evidence/phase-01.md`.
+

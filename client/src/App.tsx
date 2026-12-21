@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createHealthChecker,
+  type ConnectionState,
+  type HealthCheckSnapshot,
+  type HealthChecker,
+} from './healthClient';
+import styles from './App.module.css';
+
+const REQUEST_TIMEOUT_MS = 5000;
+
+function formatCheckedTime(iso: string): string {
+  const date = new Date(iso);
+  return date.toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function getStatusCopy(state: ConnectionState): { label: string; announcement: string } {
+  switch (state) {
+    case 'checking':
+      return {
+        label: 'Checking',
+        announcement: 'Checking API server health.',
+      };
+    case 'connected':
+      return {
+        label: 'Connected',
+        announcement: 'API server is connected and healthy.',
+      };
+    case 'unavailable':
+      return {
+        label: 'Unavailable',
+        announcement: 'API server is unavailable. Use Retry to check again.',
+      };
+  }
+}
+
+export function App() {
+  const [snapshot, setSnapshot] = useState<HealthCheckSnapshot>({
+    state: 'checking',
+    detail: 'Contacting GET /api/health on the current origin.',
+    checkedAt: null,
+    httpStatus: null,
+  });
+  const checkerRef = useRef<HealthChecker | null>(null);
+
+  const handleRetry = useCallback(() => {
+    void checkerRef.current?.check({ emitChecking: true });
+  }, []);
+
+  useEffect(() => {
+    const checker = createHealthChecker({
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      onUpdate: setSnapshot,
+    });
+    checkerRef.current = checker;
+    void checker.check({ emitChecking: false });
+
+    return () => {
+      if (checkerRef.current === checker) {
+        checkerRef.current = null;
+      }
+      checker.dispose();
+    };
+  }, []);
+
+  const statusCopy = getStatusCopy(snapshot.state);
+
+  return (
+    <div className={styles.page}>
+      <a className={styles.skipLink} href="#main-content">
+        Skip to connection status
+      </a>
+
+      <header className={styles.header}>
+        <div className={styles.brand}>
+          <svg
+            className={styles.logoMark}
+            viewBox="0 0 40 40"
+            width="36"
+            height="36"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <rect width="40" height="40" rx="10" fill="#13382b" />
+            <path d="M13 30V13M20 30V11M27 30V13" stroke="#e8dcc0" strokeWidth="2.4" strokeLinecap="round" />
+            <path d="M12 12.5H20M20 12.5H28" stroke="#f4f1e8" strokeWidth="2" strokeLinecap="round" />
+            <circle cx="29.5" cy="26.5" r="6.2" fill="#d44545" stroke="#0b1f18" strokeWidth="1.5" />
+            <path d="M25.6 22.8L33.2 30.2" stroke="#f7f4ec" strokeWidth="1.2" strokeDasharray="1.8 1.6" strokeLinecap="round" />
+          </svg>
+          <div>
+            <p className={styles.wordmark}>Krikbuzz Live</p>
+            <p className={styles.edition}>Foundation Diagnostic · Phase 01</p>
+          </div>
+        </div>
+      </header>
+
+      <main id="main-content" className={styles.main}>
+        <section className={styles.panel} aria-labelledby="status-heading">
+          <div className={styles.panelHeader}>
+            <h1 id="status-heading" className={styles.heading}>
+              API connection
+            </h1>
+            <span className={styles.phasePill}>Development build</span>
+          </div>
+
+          <p className={styles.lead}>
+            This minimal page verifies that the browser can reach the Krikbuzz Live API over the
+            same origin. Live match scoring, feeds, and fan features arrive in later phases.
+          </p>
+
+          <div
+            className={styles.statusCard}
+            data-state={snapshot.state}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <div className={styles.statusRow}>
+              <span className={styles.statusDot} aria-hidden="true" />
+              <span className={styles.statusLabel}>{statusCopy.label}</span>
+              <span className={styles.srOnly}>{statusCopy.announcement}</span>
+            </div>
+
+            <p className={styles.statusDetail}>{snapshot.detail}</p>
+
+            <dl className={styles.metaList}>
+              <div className={styles.metaItem}>
+                <dt>Endpoint</dt>
+                <dd>
+                  <code>GET /api/health</code>
+                </dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>HTTP status</dt>
+                <dd className={styles.tabular}>
+                  {snapshot.httpStatus !== null ? snapshot.httpStatus : '—'}
+                </dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Last check</dt>
+                <dd className={styles.tabular}>
+                  {snapshot.checkedAt !== null ? formatCheckedTime(snapshot.checkedAt) : 'Pending'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {snapshot.state === 'unavailable' && (
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className={styles.retryButton}
+                onClick={handleRetry}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className={styles.notePanel} aria-labelledby="scope-heading">
+          <h2 id="scope-heading" className={styles.noteHeading}>
+            Current Phase 01 scope
+          </h2>
+          <p className={styles.noteText}>
+            Only the liveness endpoint, database readiness check, and PostgreSQL foundation schema
+            are active. No match scorecard or simulated deliveries are shown yet.
+          </p>
+        </section>
+      </main>
+    </div>
+  );
+}
