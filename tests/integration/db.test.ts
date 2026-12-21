@@ -120,9 +120,10 @@ describe('PostgreSQL foundation integration tests', () => {
         '001_foundation.sql',
         '002_sessions.sql',
         '003_match_engine.sql',
+        '004_predictions.sql',
       ]);
       expect(firstRun.skipped).toEqual([]);
-      expect(firstRun.total).toBe(3);
+      expect(firstRun.total).toBe(4);
 
       const secondRun = await runMigrations({ client });
       expect(secondRun.applied).toEqual([]);
@@ -130,8 +131,9 @@ describe('PostgreSQL foundation integration tests', () => {
         '001_foundation.sql',
         '002_sessions.sql',
         '003_match_engine.sql',
+        '004_predictions.sql',
       ]);
-      expect(secondRun.total).toBe(3);
+      expect(secondRun.total).toBe(4);
 
       const inserted = await client.query<{
         id: string;
@@ -169,6 +171,7 @@ describe('PostgreSQL foundation integration tests', () => {
             { version: '001', filename: '001_foundation.sql' },
             { version: '002', filename: '002_sessions.sql' },
             { version: '003', filename: '003_match_engine.sql' },
+            { version: '004', filename: '004_predictions.sql' },
           ]);
         } finally {
           reconnectedClient.release();
@@ -257,6 +260,81 @@ describe('PostgreSQL foundation integration tests', () => {
           ['demo'],
         );
         expect(initialInnings.rows[0]?.count).toBe('1');
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('upgrades an existing 003 user, session, and ball cleanly when applying 004_predictions.sql and rerunning', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'krikbuzz-upgrade-004-'));
+    try {
+      const { copyFile } = await import('node:fs/promises');
+      const migrationsRoot = path.resolve(process.cwd(), 'migrations');
+      for (const file of ['001_foundation.sql', '002_sessions.sql', '003_match_engine.sql']) {
+        await copyFile(path.join(migrationsRoot, file), path.join(tempDir, file));
+      }
+
+      await withIsolatedSchema(pool, async (client) => {
+        const initial = await runMigrations({ client, migrationsDir: tempDir });
+        expect(initial.total).toBe(3);
+
+        const insertedUser = await client.query<{ id: string }>(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES ($1, $2, $3)
+           RETURNING id`,
+          ['p4fan@example.com', 'P4 Fan', 'argon2id-placeholder'],
+        );
+        const userId = insertedUser.rows[0]?.id;
+        expect(userId).toBeDefined();
+
+        // Seed one committed delivery before applying 004.
+        await client.query(
+          `INSERT INTO balls (
+             match_id, seq, cycle, innings, over_no, legal_index_before,
+             striker_id, non_striker_id, bowler_id, kind, bat_runs, extras,
+             is_legal, is_wicket, free_hit, dismissed_id, score_after, occurred_at
+           ) VALUES (
+             'demo', 1, 1, 1, 1, 0,
+             'dc-01', 'dc-02', 'cs-07', '4', 4, 0,
+             true, false, false, NULL,
+             '{"runs":4,"wickets":0,"legalBalls":1,"overs":"0.1","runRate":24}'::jsonb,
+             now()
+           )`,
+        );
+        await client.query("UPDATE matches SET last_seq = 1 WHERE id = 'demo'");
+
+        await copyFile(
+          path.join(migrationsRoot, '004_predictions.sql'),
+          path.join(tempDir, '004_predictions.sql'),
+        );
+        const upgrade = await runMigrations({ client, migrationsDir: tempDir });
+        expect(upgrade.applied).toEqual(['004_predictions.sql']);
+        expect(upgrade.total).toBe(4);
+
+        const rerun = await runMigrations({ client, migrationsDir: tempDir });
+        expect(rerun.applied).toEqual([]);
+        expect(rerun.skipped).toEqual([
+          '001_foundation.sql',
+          '002_sessions.sql',
+          '003_match_engine.sql',
+          '004_predictions.sql',
+        ]);
+
+        // Existing user and ball remain completely intact, and predictions table accepts valid rows.
+        const ballCount = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM balls WHERE match_id = $1',
+          ['demo'],
+        );
+        expect(ballCount.rows[0]?.count).toBe('1');
+
+        const insertedPick = await client.query<{ status: string }>(
+          `INSERT INTO predictions (match_id, user_id, cycle, innings, over_no, bucket)
+           VALUES ('demo', $1, 1, 1, 2, '6-10')
+           RETURNING status`,
+          [userId],
+        );
+        expect(insertedPick.rows[0]?.status).toBe('pending');
       });
     } finally {
       await rm(tempDir, { recursive: true, force: true });

@@ -2,7 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ballEventSchema,
   ballsResponseSchema,
+  leaderboardEventSchema,
   matchesResponseSchema,
+  matchSummaryEventSchema,
+  type LeaderboardEventDto,
   type MatchSummaryDto,
 } from '../../../../shared/contracts';
 import {
@@ -20,6 +23,12 @@ const STALE_AFTER_MS = 10000;
 const BASE_RETRY_MS = 500;
 const MAX_RETRY_MS = 10000;
 const REPLAY_SETTLE_MS = 350;
+const SNAPSHOT_FALLBACK_MS = 1500;
+
+export interface UseMatchFeedOptions {
+  onLeaderboardEvent?: (event: LeaderboardEventDto) => void;
+  onReconnected?: () => void;
+}
 
 function computeBackoffMs(attempt: number): number {
   const exponential = Math.min(MAX_RETRY_MS, BASE_RETRY_MS * 2 ** Math.min(attempt, 6));
@@ -32,7 +41,7 @@ function buildWsUrl(matchId: string, since: number): string {
   return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
 }
 
-export function useMatchFeed(matchId = 'demo') {
+export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}) {
   const [state, setState] = useState<MatchFeedState>(() => createInitialMatchFeedState(matchId));
   const [retryToken, setRetryToken] = useState(0);
 
@@ -41,8 +50,23 @@ export function useMatchFeed(matchId = 'demo') {
     stateRef.current = state;
   }, [state]);
 
+  const onLeaderboardEventRef = useRef(options.onLeaderboardEvent);
+  useEffect(() => {
+    onLeaderboardEventRef.current = options.onLeaderboardEvent;
+  }, [options.onLeaderboardEvent]);
+
+  const onReconnectedRef = useRef(options.onReconnected);
+  useEffect(() => {
+    onReconnectedRef.current = options.onReconnected;
+  }, [options.onReconnected]);
+
   const manualRetry = useCallback(() => {
     setRetryToken((prev) => prev + 1);
+  }, []);
+
+  const refreshSnapshotRef = useRef<(() => void) | null>(null);
+  const refreshMatchSnapshot = useCallback(() => {
+    refreshSnapshotRef.current?.();
   }, []);
 
   useEffect(() => {
@@ -52,12 +76,20 @@ export function useMatchFeed(matchId = 'demo') {
     let snapshotRefreshController: AbortController | null = null;
     let reconnectTimer: number | null = null;
     let replaySettleTimer: number | null = null;
+    let snapshotFallbackTimer: number | null = null;
     let reconnectAttempts = 0;
     let hasConnectedOnce = false;
     let reconnectingBatch: CaughtUpNotice | null = null;
     let expectingReplay = false;
     let snapshotRefreshInFlight = false;
     let snapshotRefreshQueued = false;
+
+    const clearSnapshotFallbackTimer = () => {
+      if (snapshotFallbackTimer !== null) {
+        window.clearTimeout(snapshotFallbackTimer);
+        snapshotFallbackTimer = null;
+      }
+    };
 
     const clearReconnectTimer = () => {
       if (reconnectTimer !== null) {
@@ -128,6 +160,7 @@ export function useMatchFeed(matchId = 'demo') {
     };
 
     const refreshSnapshot = async () => {
+      clearSnapshotFallbackTimer();
       if (disposed) {
         return;
       }
@@ -158,6 +191,26 @@ export function useMatchFeed(matchId = 'demo') {
           void refreshSnapshot();
         }
       }
+    };
+
+    refreshSnapshotRef.current = () => {
+      void refreshSnapshot();
+    };
+
+    const scheduleSnapshotFallback = () => {
+      if (snapshotFallbackTimer !== null || disposed) {
+        return;
+      }
+      snapshotFallbackTimer = window.setTimeout(() => {
+        snapshotFallbackTimer = null;
+        if (disposed) {
+          return;
+        }
+        const current = stateRef.current;
+        if (current.match && current.match.lastSeq < current.lastContiguousSeq) {
+          void refreshSnapshot();
+        }
+      }, SNAPSHOT_FALLBACK_MS);
     };
 
     const scheduleReconnect = (fromBootstrap: boolean) => {
@@ -233,6 +286,7 @@ export function useMatchFeed(matchId = 'demo') {
 
         if (wasReconnect) {
           void refreshSnapshot();
+          onReconnectedRef.current?.();
           clearReplaySettleTimer();
           replaySettleTimer = window.setTimeout(flushReplayNotice, REPLAY_SETTLE_MS);
         }
@@ -248,6 +302,36 @@ export function useMatchFeed(matchId = 'demo') {
         } catch {
           return;
         }
+
+        if (typeof parsedJson !== 'object' || parsedJson === null || !('type' in parsedJson)) {
+          return;
+        }
+        const msgType = (parsedJson as { type: unknown }).type;
+
+        if (msgType === 'match_summary') {
+          const parsedSummary = matchSummaryEventSchema.safeParse(parsedJson);
+          if (!parsedSummary.success) {
+            return;
+          }
+          clearSnapshotFallbackTimer();
+          commitState((prev) => applySnapshotRefresh(prev, parsedSummary.data.match));
+          return;
+        }
+
+        if (msgType === 'leaderboard') {
+          const parsedBoard = leaderboardEventSchema.safeParse(parsedJson);
+          if (!parsedBoard.success || parsedBoard.data.matchId !== matchId) {
+            return;
+          }
+          // Non-ball event: never advances ball cursor or modifies match deliveries.
+          onLeaderboardEventRef.current?.(parsedBoard.data);
+          return;
+        }
+
+        if (msgType !== 'ball') {
+          return;
+        }
+
         const parsed = ballEventSchema.safeParse(parsedJson);
         if (!parsed.success) {
           return;
@@ -295,7 +379,8 @@ export function useMatchFeed(matchId = 'demo') {
 
         commitState(() => outcome.state);
         if (outcome.action === 'applied' && outcome.shouldRefreshSnapshot && !isReplayed) {
-          void refreshSnapshot();
+          // Primary live snapshot updates arrive via match_summary WS event; fallback only if delayed.
+          scheduleSnapshotFallback();
         }
       };
 
@@ -460,11 +545,13 @@ export function useMatchFeed(matchId = 'demo') {
       window.removeEventListener('offline', handleOffline);
       clearReconnectTimer();
       clearReplaySettleTimer();
+      clearSnapshotFallbackTimer();
+      refreshSnapshotRef.current = null;
       activeFetchController?.abort();
       snapshotRefreshController?.abort();
       closeSocket();
     };
   }, [matchId, retryToken]);
 
-  return { state, retry: manualRetry };
+  return { state, retry: manualRetry, refreshMatchSnapshot };
 }

@@ -29,6 +29,7 @@ export interface FeedBallEntry {
 export interface MatchFeedState {
   readonly matchId: string;
   readonly match: MatchSummaryDto | null;
+  readonly pendingAheadSnapshot: MatchSummaryDto | null;
   readonly displayScore: ScoreDto | null;
   readonly entries: readonly FeedBallEntry[];
   readonly lastContiguousSeq: number;
@@ -44,6 +45,7 @@ export function createInitialMatchFeedState(matchId = 'demo'): MatchFeedState {
   return {
     matchId,
     match: null,
+    pendingAheadSnapshot: null,
     displayScore: null,
     entries: [],
     lastContiguousSeq: 0,
@@ -94,6 +96,7 @@ export function bootstrapFromSnapshot(
   return {
     ...state,
     match,
+    pendingAheadSnapshot: null,
     displayScore: match.score,
     entries,
     lastContiguousSeq: match.lastSeq,
@@ -159,11 +162,29 @@ export function applyIncomingBall(
   const nextStatus: MatchConnectionStatus =
     state.connectionStatus === 'stale' ? 'live' : state.connectionStatus;
 
+  // Promote a deferred ahead snapshot only once contiguous replay reaches its exact cursor.
+  const pending = state.pendingAheadSnapshot;
+  let nextMatch = state.match;
+  let nextPending = pending;
+  let shouldRefreshSnapshot = true;
+
+  if (pending !== null) {
+    if (pending.lastSeq === ball.seq) {
+      nextMatch = pending;
+      nextPending = null;
+      shouldRefreshSnapshot = false;
+    } else if (pending.lastSeq < ball.seq) {
+      nextPending = null;
+    }
+  }
+
   return {
     action: 'applied',
-    shouldRefreshSnapshot: true,
+    shouldRefreshSnapshot,
     state: {
       ...state,
+      match: nextMatch,
+      pendingAheadSnapshot: nextPending,
       entries: nextEntries,
       displayScore: ball.score,
       lastContiguousSeq: ball.seq,
@@ -185,13 +206,26 @@ export function applySnapshotRefresh(
   if (freshMatch.lastSeq < state.lastContiguousSeq) {
     return state;
   }
+  // Defer ahead snapshots until contiguous replay reaches their cursor so older
+  // replayed balls cannot regress an already-advanced displayScore.
+  if (freshMatch.lastSeq > state.lastContiguousSeq) {
+    const existingPending = state.pendingAheadSnapshot;
+    if (existingPending && existingPending.lastSeq > freshMatch.lastSeq) {
+      return state;
+    }
+    return {
+      ...state,
+      pendingAheadSnapshot: freshMatch,
+    };
+  }
   return {
     ...state,
     match: freshMatch,
-    displayScore:
-      freshMatch.lastSeq === state.lastContiguousSeq && state.displayScore
-        ? state.displayScore
-        : freshMatch.score,
+    pendingAheadSnapshot:
+      state.pendingAheadSnapshot && state.pendingAheadSnapshot.lastSeq <= freshMatch.lastSeq
+        ? null
+        : state.pendingAheadSnapshot,
+    displayScore: state.displayScore ?? freshMatch.score,
     error: null,
   };
 }

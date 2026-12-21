@@ -76,6 +76,7 @@ function makeMatch(lastSeq: number, overrides: Partial<MatchSummaryDto> = {}): M
     inningsComplete: false,
     matchComplete: false,
     lastResult: null,
+    nextPredictable: { cycle: 1, innings: 1, over: 2 },
     nextBallAt: new Date(Date.UTC(2026, 11, 21, 10, 0, lastSeq + 3)).toISOString(),
     updatedAt: new Date(Date.UTC(2026, 11, 21, 10, 0, lastSeq)).toISOString(),
     ...overrides,

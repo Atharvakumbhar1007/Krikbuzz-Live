@@ -9,6 +9,8 @@ import type { AuthService } from './auth/service.js';
 import { registerMatchRoutes } from './matches/routes.js';
 import type { MatchScheduler } from './matches/scheduler.js';
 import type { MatchService } from './matches/service.js';
+import { registerPredictionRoutes } from './predictions/routes.js';
+import type { PredictionService } from './predictions/service.js';
 import type { RealtimeHub } from './realtime/hub.js';
 
 export type DbReadinessCheck = () => Promise<boolean>;
@@ -23,6 +25,7 @@ export interface BuildAppOptions {
   authRateLimiters?: AuthRateLimiters;
   matchService?: MatchService;
   matchScheduler?: MatchScheduler;
+  predictionService?: PredictionService;
   realtimeHub?: RealtimeHub;
   ballPageSize?: number;
   extendRoutes?: (app: FastifyInstance, guards: AuthGuards) => void | Promise<void>;
@@ -168,6 +171,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     scheduler: options.matchScheduler,
     guards: authGuards,
     ...(options.ballPageSize !== undefined ? { ballPageSize: options.ballPageSize } : {}),
+  });
+
+  registerPredictionRoutes(app, {
+    predictionService: options.predictionService,
+    guards: authGuards,
   });
 
   if (options.realtimeHub) {

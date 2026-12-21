@@ -8,6 +8,7 @@ import { ConfigError, loadConfig, loadEnvFileIfPresent } from './config.js';
 import { checkDatabaseReady, createPool } from './db/pool.js';
 import { createMatchScheduler } from './matches/scheduler.js';
 import { createMatchService } from './matches/service.js';
+import { createPredictionService } from './predictions/service.js';
 import { createRealtimeHub } from './realtime/hub.js';
 
 function resolveClientDistDir(): string {
@@ -54,12 +55,20 @@ async function main(): Promise<void> {
 
   const realtimeHubRef: { current?: ReturnType<typeof createRealtimeHub> } = {};
 
+  const predictionService = pool ? createPredictionService(pool) : undefined;
+
   const matchService = pool
     ? createMatchService({
         pool,
         onCommitted: (ball) => {
           // Non-blocking enqueue returns immediately; never waits on sends or replay.
           realtimeHubRef.current?.enqueueCommittedBall(ball);
+        },
+        onSummaryCommitted: (summary) => {
+          realtimeHubRef.current?.enqueueMatchSummary(summary);
+        },
+        onLeaderboardChanged: (event) => {
+          realtimeHubRef.current?.enqueueLeaderboardUpdate(event);
         },
         onPostCommitError: (error) => {
           const name = error instanceof Error ? error.name : 'UnknownError';
@@ -112,6 +121,7 @@ async function main(): Promise<void> {
     authRateLimiters,
     ...(matchService ? { matchService } : {}),
     ...(matchScheduler ? { matchScheduler } : {}),
+    ...(predictionService ? { predictionService } : {}),
     ...(realtimeHub ? { realtimeHub } : {}),
     checkReady: pool
       ? async () => checkDatabaseReady(pool, config.READY_TIMEOUT_MS)

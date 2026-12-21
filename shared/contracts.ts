@@ -133,6 +133,22 @@ export const ballEventSchema = z
 
 export type BallEventDto = z.infer<typeof ballEventSchema>;
 
+export const predictionBucketSchema = z.enum(['0-5', '6-10', '11+']);
+export type PredictionBucket = z.infer<typeof predictionBucketSchema>;
+
+export const predictionStatusSchema = z.enum(['pending', 'settled', 'void']);
+export type PredictionStatus = z.infer<typeof predictionStatusSchema>;
+
+export const nextPredictableSchema = z
+  .object({
+    cycle: z.number().int().positive(),
+    innings: z.union([z.literal(1), z.literal(2)]),
+    over: z.number().int().min(1).max(20),
+  })
+  .strict();
+
+export type NextPredictable = z.infer<typeof nextPredictableSchema>;
+
 export const matchSummarySchema = z
   .object({
     id: z.string().min(1),
@@ -153,6 +169,7 @@ export const matchSummarySchema = z
     inningsComplete: z.boolean(),
     matchComplete: z.boolean(),
     lastResult: matchResultSchema.nullable(),
+    nextPredictable: nextPredictableSchema.nullable(),
     nextBallAt: z.string().datetime().nullable(),
     updatedAt: z.string().datetime(),
   })
@@ -185,3 +202,95 @@ export const simulateResponseSchema = z
   .strict();
 
 export type SimulateResponse = z.infer<typeof simulateResponseSchema>;
+
+export const createPredictionRequestSchema = z
+  .object({
+    innings: z.union([z.literal(1), z.literal(2)]),
+    over: z.number().int().min(1).max(20),
+    bucket: predictionBucketSchema,
+    expectedCycle: z.number().int().positive().optional(),
+  })
+  .strict();
+
+export type CreatePredictionRequest = z.infer<typeof createPredictionRequestSchema>;
+
+export const predictionDtoSchema = z
+  .object({
+    id: z.string().uuid(),
+    matchId: z.string().min(1),
+    cycle: z.number().int().positive(),
+    innings: z.union([z.literal(1), z.literal(2)]),
+    over: z.number().int().min(1).max(20),
+    bucket: predictionBucketSchema,
+    status: predictionStatusSchema,
+    actualRuns: z.number().int().min(0).nullable(),
+    actualBucket: predictionBucketSchema.nullable(),
+    points: z.union([z.literal(0), z.literal(3), z.literal(10)]).nullable(),
+    createdAt: z.string().datetime(),
+    settledAt: z.string().datetime().nullable(),
+  })
+  .strict();
+
+export type PredictionDto = z.infer<typeof predictionDtoSchema>;
+
+export const predictionCreatedResponseSchema = z
+  .object({
+    prediction: predictionDtoSchema,
+  })
+  .strict();
+
+export type PredictionCreatedResponse = z.infer<typeof predictionCreatedResponseSchema>;
+
+export const myPredictionsResponseSchema = z
+  .object({
+    matchId: z.string().min(1),
+    cycle: z.number().int().positive(),
+    nextPredictable: nextPredictableSchema.nullable(),
+    predictions: z.array(predictionDtoSchema),
+  })
+  .strict();
+
+export type MyPredictionsResponse = z.infer<typeof myPredictionsResponseSchema>;
+
+export const leaderboardEntrySchema = z
+  .object({
+    rank: z.number().int().positive(),
+    userId: z.string().uuid(),
+    name: z.string().min(1).max(100),
+    points: z.number().int().min(0),
+  })
+  .strict();
+
+export type LeaderboardEntryDto = z.infer<typeof leaderboardEntrySchema>;
+
+export const leaderboardResponseSchema = z
+  .object({
+    matchId: z.string().min(1),
+    cycle: z.number().int().positive(),
+    asOfSeq: z.number().int().min(0),
+    leaderboard: z.array(leaderboardEntrySchema),
+  })
+  .strict();
+
+export type LeaderboardResponse = z.infer<typeof leaderboardResponseSchema>;
+
+export const leaderboardEventSchema = z
+  .object({
+    type: z.literal('leaderboard'),
+    matchId: z.string().min(1),
+    cycle: z.number().int().positive(),
+    asOfSeq: z.number().int().min(0),
+    leaderboard: z.array(leaderboardEntrySchema),
+  })
+  .strict();
+
+export type LeaderboardEventDto = z.infer<typeof leaderboardEventSchema>;
+
+export const matchSummaryEventSchema = z
+  .object({
+    type: z.literal('match_summary'),
+    match: matchSummarySchema,
+  })
+  .strict();
+
+export type MatchSummaryEventDto = z.infer<typeof matchSummaryEventSchema>;

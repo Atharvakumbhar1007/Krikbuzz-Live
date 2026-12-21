@@ -4,6 +4,37 @@
   gap: 0.875rem;
 }
 
+.dashboardGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+  grid-template-areas:
+    'crease'
+    'over'
+    'side'
+    'feed';
+}
+
+.areaCrease {
+  grid-area: crease;
+}
+
+.areaOver {
+  grid-area: over;
+}
+
+.areaSide {
+  grid-area: side;
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  min-width: 0;
+}
+
+.areaFeed {
+  grid-area: feed;
+}
+
 .scoreHeader {
   position: sticky;
   top: 0;
@@ -620,6 +651,25 @@
 
   .playerName {
     text-align: left;
+  }
+}
+
+@media (min-width: 960px) {
+  .dashboardGrid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(20.5rem, 0.85fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 1rem;
+    align-items: start;
+    grid-template-areas:
+      'crease side'
+      'over side'
+      'feed side';
+  }
+
+  .areaSide {
+    position: sticky;
+    top: 1rem;
+    gap: 1rem;
   }
 }
 

@@ -1,14 +1,14 @@
 # Krikbuzz Live | Progress
 
-21 December 2026 · Phases 01 and 02 independently reviewed and approved; Phase 03 reviewed with startup recovery patch applied and verified; Phase 04 WebSockets and mobile match centre implemented and locally verified (browser/screenshots unverified; deployed 50-client verification pending). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, `docs/evidence/phase-03.md`, and `docs/evidence/phase-04.md`.
+21 December 2026 · Phases 01–04 independently reviewed and approved (deployed 50-client test pending); Phase 05 over predictions and live leaderboard locally verified (two-browser UI/screenshots unverified; deployed 50-client test pending). See `docs/evidence/phase-01.md`, `docs/evidence/phase-02.md`, `docs/evidence/phase-03.md`, `docs/evidence/phase-04.md`, and `docs/evidence/phase-05.md`.
 
 | Phase | Status | Evidence |
 |---|---|---|
 | 01 Foundation | Reviewed (approved) | Corrected source passed independent typecheck, lint, 16 contract/client tests, 4 real PostgreSQL tests, build, smoke, and direct start; local archive verified (`38` files, `100389` bytes, exit `0`); see `docs/evidence/phase-01.md` |
 | 02 Authentication | Reviewed (approved) | Independently verified on 21 Dec 2026 (22 unit/contract, 10 real PG 17.12 tests, build, compiled migrate, smoke, review ZIP, Chromium 360px/1366px auth flows with no overflow); see `docs/evidence/phase-02.md` |
 | 03 Cricket and simulator | Reviewed (patch applied & verified) | Independent review passed 46 tests, 13 balls (`max=2.519s`), restart to `15`, REST `since=9`; applied `phase-03-startup.patch` + `startupRecovery.test.ts` regression; see `docs/evidence/phase-03.md` |
-| 04 Live delivery | Locally verified (awaiting review) | Raw `ws` hub, replay barrier, brief-pool streaming, mobile dark-stadium match centre, `36` unit/contract + `21` real PG tests, local 50-client × 30-ball probe (`1500/1500`, `0` missing/dup/outOfOrder/mismatch, `max=150ms < 1000ms`), `10`-client reconnect mid-replay; browser/screenshots unverified & deployed 50-client pending; see `docs/evidence/phase-04.md` |
-| 05 Predictions | Planned | None |
+| 04 Live delivery | Reviewed (approved — local) | Independent review passed locked install (no lifecycle scripts), build, typecheck, lint, 36 unit/contract + 21 real PG tests, smoke, archive, 50×30 load (`1500/1500`, `min=2 avg=9 p50=8 p95=14 p99=68 max=69 ms`, gaps `2442–2573 ms`), 10 reconnects (`27..32`), Chromium `360`/`1366` + mobile recovery; deployed 50-client test pending; see `docs/evidence/phase-04.md` |
+| 05 Predictions | Locally verified (awaiting review) | `004_predictions.sql`, pure bucket/window/ranking rules, `FOR UPDATE` locking, set-based idempotent settlement, `POST /predictions`, `GET /leaderboard`, `GET /predictions/me`, non-ball `match_summary` & `leaderboard` WS events, shared auth context, mixed-snapshot deferral, two-column desktop/mobile UI, `42` unit/contract + `25` real PG tests, local 50×30 load (`1500/1500`, `summary=1500`, `leaderboard=50`, `max=90ms`, gaps `2452–2546ms`, `10` reconnects); two-browser UI/screenshots unverified & deployed 50-client pending; see `docs/evidence/phase-05.md` |
 | 06 Moderated chat | Planned | None |
 | 07 Commentary and Ask | Planned | None |
 | 08 Production verification | Planned | None |
@@ -175,5 +175,40 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
 - **Evidence location:** `docs/evidence/phase-04.md` and `Krikbuzz-Live-Phase-04-Review.zip`.
 - **Reviewer verdict:** Awaiting review.
 - **Next step:** Review Phase 04 (including manual/browser check at `360px` and desktop, plus staging 50-client probe once a host is authorized) before beginning Phase 05.
+
+### 2026-12-21 · Phase 04 · Independent Review · Status: reviewed (approved — local)
+
+- **Reviewer verdict (recorded separately from local run):** Approved for local Phase 04; deployed 50-client verification remains pending until a staging host is authorized.
+- **Checks passed:** Locked install with lifecycle scripts disabled, build, typecheck, lint, `36` unit/contract tests, `21` real PostgreSQL integration tests (including delayed startup recovery), smoke check, and review archive generation.
+- **Local 50-client × 30-ball probe (reviewer run):** `1,500/1,500` deliveries received with zero missing, duplicate, out-of-order, or REST mismatches. Latency ms: `min=2`, `avg=9`, `p50=8`, `p95=14`, `p99=68`, `max=69`. Generation gaps: `2442–2573 ms`.
+- **Reconnect scenario:** `10` reconnect clients passed from cursor `27` through `32`.
+- **Browser checks:** Chromium widths `360` and `1366` fit cleanly with no overflow; mobile recovered two balls after an offline interval.
+- **Original local run preserved separately above** (`avg=26 ms`, `max=150 ms`).
+- **Next step:** Implement Phase 05 (over predictions and live leaderboard).
+
+### 2026-12-21 · Phase 05 · Attempt 1 · Status: locally verified (two-browser UI/screenshots unverified; deployed 50-client pending)
+
+- **Environment (local):** Windows NT `10.0.26300.0`, PowerShell `5.1`, Node `v24.14.0`, npm `11.9.0`, PostgreSQL `17.12` healthy in `krikbuzz-live-postgres-1` (`127.0.0.1:5432`), distinct `krikbuzz_dev` (`001`–`004`) and `krikbuzz_test`. Unrelated container `jobmarketiq-frontend` occupies `3000`/`5173`, so direct `npm start` used `PORT=3100`.
+- **Commit / diff state:** Uncommitted Phase 05 changes on `main`. No commit, push, deploy, or Phase 06 work.
+- **Dependencies added:** none. Migrations `001`–`003` untouched.
+- **Changed / added paths:** `migrations/004_predictions.sql`, `shared/contracts.ts`, `server/matches/{errors,service}.ts`, `server/predictions/{rules,service,routes}.ts`, `server/realtime/hub.ts`, `server/{app,main}.ts`, `client/src/features/auth/{authContextValue.ts,AuthContext.tsx,AuthPanel.tsx}`, `client/src/features/match/{matchStore.ts,useMatchFeed.ts,MatchCentre.tsx,MatchCentre.module.css}`, `client/src/features/predictions/{predictionsClient.ts,usePredictions.ts,PredictionsPanel.tsx,LeaderboardPanel.tsx,Predictions.module.css}`, `client/src/{App.tsx,App.module.css}`, `scripts/{smoke,ws-load-probe,review-zip}.mjs`, `tests/unit/{realtimeAndStore,predictionsAndStore}.test.ts`, `tests/integration/{db,predictions}.test.ts`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `README.md`, `docs/PHASE_05.md`, `docs/evidence/phase-05.md`.
+- **Commands and exit codes (final run):**
+  - `npm ci --no-audit --no-fund` → `0` (`added 269 packages in 10s`)
+  - `npm run build` → `0` (`dist/client` in `330ms`; `dist-server` compiled)
+  - `npm run typecheck` → `0`
+  - `npm run lint` → `0` (`0` errors, `0` warnings; also re-ran after `ws-load-probe.mjs` update → `0`)
+  - `npm run db:migrate` (run 1) → `0` (`applied=1 skipped=3 total=4`, `Applied: 004_predictions.sql`)
+  - `npm run db:migrate` (run 2) → `0` (`applied=0 skipped=4 total=4`)
+  - `npm test -- --run` → `0` (`6` files, `42 passed (42)`)
+  - `npm run test:integration` → `0` (`6` files, `25 passed (25)`)
+  - `npm run smoke` → `0` (`ws=404(http)/open(upgrade)`, `matches=200(demo seq=9)`, `balls=200(9)`, `simulateUnauth=401`, `leaderboard=200(0)`, `predictionsUnauth=401`)
+  - Direct `npm start` probe (`PORT=3100`) → `0` (`home=200`, `health=200`, `ready=200`, `matches=200(demo seq=9)`, `wsHttp=404`, `wsUpgrade=true`, `authMe=401 no-store`, `missingApi=404`, `missingAsset=404`)
+  - `npm run test:ws-load` (`env=local`) → `0` (`50` clients × `30` balls = `1500/1500`, `missing=0`, `duplicates=0`, `outOfOrder=0`, `restMismatch=0`, `summaryTotal=1500`, `leaderboardTotal=50`, `SETTLEMENT_CHECK target=inn1-ov2 clientsReceivedBoard=50/50 settledEntrants=2`, `min=8 avg=44 p50=46 p95=86 p99=90 max=90 < 1000ms`, `GEN_GAP_MS 2452–2546ms`, `10`-client reconnect `27..32` clean)
+  - `npm run review:zip` → generated & verified (`Krikbuzz-Live-Phase-05-Review.zip`)
+- **Defects caught & fixed during Attempt 1:** Mixed-snapshot deferral in `matchStore.ts`; `authContextValue.ts` split & scoped `usePredictions.ts` state for ESLint; Zod v4 UUIDv4 fixture in `predictionsAndStore.test.ts`; `ws-load-probe.mjs` re-fetching eligibility after signup hashing so settlement broadcast runs cleanly.
+- **Unverified / skipped:** Two-browser live UI prediction/settlement check & screenshots at `360px` / `1366px` (**unverified** — Chrome `DevToolsActivePort` absent). Deployed 50-client test (**pending**). GitHub Actions CI run (**not observed** — no push performed).
+- **Evidence location:** `docs/evidence/phase-05.md` and `Krikbuzz-Live-Phase-05-Review.zip`.
+- **Reviewer verdict:** Awaiting review.
+- **Next step:** Independent review of Phase 05 (including two-browser prediction/settlement verification at `360px` and desktop) before beginning Phase 06.
 
 

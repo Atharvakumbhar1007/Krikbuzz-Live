@@ -2,9 +2,9 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, and **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**.
+This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, and **Phase 05 (Over Predictions and Live Leaderboard)**.
 
-## What exists in Phases 01–04
+## What exists in Phases 01–05
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
@@ -12,12 +12,17 @@ This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Auth
 - `GET /api/matches` — returns `{matches:[...]}` containing `demo` (`Deccan Comets vs Coastal Strikers`), teams, cycle, innings, `lastSeq`, score, active batters/bowler, target when chasing, and scheduling metadata from a single coherent row.
 - `GET /api/matches/:id/balls?since=42` — streams `{balls:[...]}` strictly ascending where `seq > since` through a fixed high-water mark `H` using indexed keyset pagination, backpressure handling, and disconnect cleanup. Defaults `since` to `0`, returns `{"balls":[]}` when `since === H`, rejects invalid/repeated/negative/fractional/unsafe/future cursors with `400`, and returns `404` for unknown matches.
 - `POST /api/matches/:id/simulate` — protected by real `requireAdmin` (`401` unauthenticated, `403` fan, `404` unknown match, `200` idempotent start for `demo` without forcing deliveries or resetting history).
-- Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), and `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed).
+- Migrations: `001_foundation.sql` (`users`), `002_sessions.sql` (`sessions`), `003_match_engine.sql` (`players`, `matches`, `innings`, `balls` with idempotent fictional roster and `demo` seed), and `004_predictions.sql` (`predictions` with unique pick constraint, coherence checks, and lookup indexes).
+- Over predictions & live leaderboard:
+  - `POST /api/matches/:id/predictions` — Bearer auth (`no-store`), strict `{innings, over, bucket, expectedCycle?}` validation, `FOR UPDATE` row locking against simulator ticks, distinct `409` codes (`STALE_CYCLE`, `OVER_LOCKED`, `PREDICTIONS_CLOSED`, `INVALID_WINDOW`, `DUPLICATE_PREDICTION`).
+  - `GET /api/matches/:id/leaderboard` — public `{matchId, cycle, asOfSeq, leaderboard:[{rank, userId, name, points}]}` with optional `?cycle=` history lookup, competition ranks (`1, 1, 3`), deterministic `userId` tie order, settled `0`-point entrants included, zero emails/pending picks exposed.
+  - `GET /api/matches/:id/predictions/me` — Bearer auth (`no-store`) personal pick history and server-authoritative `nextPredictable`.
+  - Automatic exactly-once settlement inside the tick transaction on the 6th legal ball or innings end, voiding never-started picks in the finished innings only (preserving valid innings 2 picks), and broadcasting non-ball `type: "leaderboard"` and `type: "match_summary"` WebSocket events.
 - `GET /ws?matchId=demo&since=42` — raw public read-only WebSocket (`ws`, no Socket.IO, no tokens in URL) streaming plain JSON `BallEventDto` frames identical to REST with ordered replay before live updates, origin allowlist (permitting originless clients), ping/pong heartbeat, slow-consumer `1013` isolation, unsolicited write `1008` rejection, and missed-callback SQL gap repair. Non-upgrade HTTP requests to `GET /ws` return JSON `404`.
 - Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once the server starts (even if PostgreSQL becomes available after startup, with bounded backoff and no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
 - Mobile-first dark-stadium **Live Match Centre** (`client/src/features/match/`) showing the real `demo` match (`Deccan Comets vs Coastal Strikers`), visible `Simulated live` badge, sticky scoreboard, active crease sourced from snapshot refreshes, current over strip retaining extras, factual delivery feed, caught-up reconnect banner, stale/offline/retry/loading/empty states, polite coalesced screen-reader announcements, and reduced-motion support. Secondary **Account** and **Diagnostics** tabs stay mounted so tab switches never drop the WebSocket or in-memory auth session.
 
-No predictions, chat, or AI commentary/Ask features exist yet (Phase 05+).
+No moderated chat or AI commentary/Ask features exist yet (Phase 06+).
 
 ## Prerequisites
 
@@ -86,7 +91,7 @@ No predictions, chat, or AI commentary/Ask features exist yet (Phase 05+).
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
 | `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/asset 404s, non-upgrade `GET /ws` JSON 404, real WS upgrade open, match/balls APIs, and unauthenticated simulate `401`. |
 | `npm run test:ws-load` | Runs `scripts/ws-load-probe.mjs` (50 simultaneous raw `ws` clients × 30 consecutive live balls + 10-client reconnect mid-replay). Defaults to a self-hosted ephemeral local run on an isolated `krikbuzz_test` schema; pass `--url <baseUrl>` or `WS_LOAD_URL` for a staging target. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-04-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-05-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
@@ -225,6 +230,20 @@ ws://127.0.0.1:3100/ws?matchId=demo&since=42
 - **Non-blocking & isolated:** `onCommitted` enqueues asynchronously; slow consumers exceeding `WS_MAX_BUFFERED_BYTES` or `WS_MAX_QUEUE_LENGTH` are disconnected with `1013` retryable close without stalling the simulator or other readers.
 - **Origin policy:** Supplied `Origin` headers are checked against same-host and `WS_ALLOWED_ORIGINS`; originless CLI/test clients are permitted.
 - **Non-upgrade requests:** Plain HTTP `GET /ws` returns JSON `404` so smoke checks and API error handling remain strict.
+
+## Over Predictions & Scoring Rules
+
+- **Eligibility window (server-authoritative, never client clock):**
+  - Before any ball in an innings: over `1` is open.
+  - During over `N`: over `N + 1` is open (kept open after the 6th legal ball until over `N + 1`'s first delivery).
+  - First delivery of an over locks it immediately — even a `wide` or `no_ball`. When `legalBalls % 6 === 0`, the server checks the highest persisted `over_no` in `balls` for `(cycle, innings)`.
+  - During over `20` or after an early end of innings `1`: innings `2` over `1` opens immediately.
+  - During over `20` of innings `2` or after match completion: closed (`nextPredictable: null`) until the next cycle begins.
+- **Scoring (`bat_runs + extras` summed per over):**
+  - Buckets: `0–5` (index `0`), `6–10` (index `1`), `11+` (index `2`).
+  - Index distance `0` → **`+10`**, distance `1` → **`+3`**, distance `2` → **`+0`**.
+  - Started partial final overs settle on actual runs; never-started picks in the finished innings are marked `void` without touching valid innings 2 picks.
+  - Standings derive from `SUM(points)` over `status = 'settled'` rows per cycle, sorted descending with deterministic `userId` tie order and shared competition ranks (`1, 1, 3`).
 
 ## Environment Variables
 

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthProvider } from './features/auth/AuthContext';
+import { useAuth } from './features/auth/authContextValue';
 import { AuthPanel } from './features/auth/AuthPanel';
-import { MatchCentre } from './features/match/MatchCentre';
+import {
+  MatchCentre,
+  type MatchDiagnosticsSnapshot,
+} from './features/match/MatchCentre';
 import {
   createHealthChecker,
   type ConnectionState,
@@ -42,18 +47,29 @@ function getStatusCopy(state: ConnectionState): { label: string; announcement: s
   }
 }
 
-export function App() {
-  const [view, setView] = useState<AppView>('match');
+function AppShell({
+  view,
+  setView,
+}: {
+  view: AppView;
+  setView: (next: AppView) => void;
+}) {
+  const { session } = useAuth();
   const [snapshot, setSnapshot] = useState<HealthCheckSnapshot>({
     state: 'checking',
     detail: 'Contacting GET /api/health on the current origin.',
     checkedAt: null,
     httpStatus: null,
   });
+  const [matchDiag, setMatchDiag] = useState<MatchDiagnosticsSnapshot | null>(null);
   const checkerRef = useRef<HealthChecker | null>(null);
 
   const handleRetry = useCallback(() => {
     void checkerRef.current?.check({ emitChecking: true });
+  }, []);
+
+  const handleDiagnosticsChange = useCallback((diag: MatchDiagnosticsSnapshot) => {
+    setMatchDiag(diag);
   }, []);
 
   useEffect(() => {
@@ -117,7 +133,7 @@ export function App() {
             aria-current={view === 'account' ? 'page' : undefined}
             onClick={() => setView('account')}
           >
-            Account
+            {session ? session.user.name.split(' ')[0] : 'Account'}
           </button>
           <button
             type="button"
@@ -133,14 +149,14 @@ export function App() {
       <main id="main-content" className={styles.main}>
         {/* Keep views mounted so switching tabs never drops an active WebSocket or in-memory session. */}
         <div hidden={view !== 'match'}>
-          <MatchCentre />
+          <MatchCentre onDiagnosticsChange={handleDiagnosticsChange} />
         </div>
 
-        <div hidden={view !== 'account'}>
-          <AuthPanel />
+        <div hidden={view !== 'account'} className={styles.narrowSection}>
+          <AuthPanel onAuthenticated={() => setView('match')} />
         </div>
 
-        <div hidden={view !== 'status'} className={styles.stack}>
+        <div hidden={view !== 'status'} className={`${styles.stack} ${styles.narrowSection}`}>
           <section className={styles.panel} aria-labelledby="status-heading">
             <div className={styles.panelHeader}>
               <h2 id="status-heading" className={styles.heading}>
@@ -203,18 +219,69 @@ export function App() {
             )}
           </section>
 
+          <section className={styles.notePanel} aria-labelledby="stream-diag-heading">
+            <h2 id="stream-diag-heading" className={styles.noteHeading}>
+              Match &amp; stream diagnostics
+            </h2>
+            <dl className={styles.metaList}>
+              <div className={styles.metaItem}>
+                <dt>Feed status</dt>
+                <dd>{matchDiag?.connectionStatus ?? 'loading'}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Cycle</dt>
+                <dd className={styles.tabular}>{matchDiag?.cycle ?? '—'}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Last contiguous seq</dt>
+                <dd className={styles.tabular}>{matchDiag?.lastContiguousSeq ?? 0}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Snapshot seq</dt>
+                <dd className={styles.tabular}>{matchDiag?.snapshotSeq ?? '—'}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Deferred ahead seq</dt>
+                <dd className={styles.tabular}>{matchDiag?.pendingAheadSnapshotSeq ?? 'None'}</dd>
+              </div>
+              <div className={styles.metaItem}>
+                <dt>Leaderboard asOfSeq</dt>
+                <dd className={styles.tabular}>
+                  {matchDiag
+                    ? `${matchDiag.leaderboardAsOfSeq} (cyc ${matchDiag.leaderboardCycle ?? '—'})`
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+            <p className={styles.noteText}>
+              Next eligible prediction window:{' '}
+              <strong>{matchDiag?.nextPredictableLabel ?? 'Loading…'}</strong>
+            </p>
+          </section>
+
           <section className={styles.notePanel} aria-labelledby="scope-heading">
             <h2 id="scope-heading" className={styles.noteHeading}>
-              Current Phase 04 scope
+              Current Phase 05 scope
             </h2>
             <p className={styles.noteText}>
-              Real-time WebSocket match centre, missed-ball replay, authentication, health, and
-              PostgreSQL persistence are active. Predictions, chat, and AI features arrive in later
-              phases.
+              Real-time WebSocket match centre, missed-ball replay, over predictions with atomic
+              locking, automatic over settlement, live leaderboard, authentication, and PostgreSQL
+              persistence are active. Moderated chat and AI features arrive in later phases.
             </p>
           </section>
         </div>
       </main>
     </div>
+  );
+}
+
+export function App() {
+  const [view, setView] = useState<AppView>('match');
+  const goToAccount = useCallback(() => setView('account'), []);
+
+  return (
+    <AuthProvider onNavigateToAccount={goToAccount}>
+      <AppShell view={view} setView={setView} />
+    </AuthProvider>
   );
 }

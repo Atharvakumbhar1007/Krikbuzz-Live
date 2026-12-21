@@ -215,6 +215,25 @@ async function run() {
     });
     assert.equal(unauthSimulateRes.status, 401, 'Expected unauthenticated simulate status 401');
 
+    // 9b. Predictions & leaderboard endpoints
+    const leaderboardRes = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
+    assert.equal(leaderboardRes.status, 200, 'Expected /api/matches/demo/leaderboard status 200');
+    assert.match(leaderboardRes.headers.get('content-type') ?? '', /^application\/json\b/);
+    const leaderboardBody = await leaderboardRes.json();
+    assert.ok(Array.isArray(leaderboardBody.leaderboard), 'Expected leaderboard array');
+
+    const unauthMyPredRes = await fetch(`${baseUrl}/api/matches/demo/predictions/me`);
+    assert.equal(unauthMyPredRes.status, 401, 'Expected unauthenticated predictions/me status 401');
+    assert.equal(unauthMyPredRes.headers.get('cache-control'), 'no-store');
+
+    const unauthPostPredRes = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ innings: 1, over: 1, bucket: '6-10' }),
+    });
+    assert.equal(unauthPostPredRes.status, 401, 'Expected unauthenticated POST predictions status 401');
+    assert.equal(unauthPostPredRes.headers.get('cache-control'), 'no-store');
+
     // 10. Real WebSocket upgrade check (non-upgrade /ws remains JSON 404 above).
     const wsUrl = `${baseUrl.replace(/^http:/, 'ws:')}/ws?matchId=demo&since=${demo.lastSeq}`;
     await new Promise((resolve, reject) => {
@@ -235,7 +254,7 @@ async function run() {
     });
 
     process.stdout.write(
-      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404(http)/open(upgrade), missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401\n`,
+      `Smoke passed on ${baseUrl}: /api/health=${healthText}, /api/ready=${readyText}, asset=${assetPath}, spa=200, missingApi=404, ws=404(http)/open(upgrade), missingAsset=404, matches=200(demo seq=${demo.lastSeq}), balls=200(${ballsBody.balls.length}), simulateUnauth=401, leaderboard=200(${leaderboardBody.leaderboard.length}), predictionsUnauth=401\n`,
     );
   } catch (error) {
     if (stderrBuffer.trim().length > 0) {

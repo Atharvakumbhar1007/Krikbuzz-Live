@@ -1,5 +1,10 @@
 import type pg from 'pg';
-import type { BallEventDto, MatchSummaryDto, PlayerRef } from '../../shared/contracts.js';
+import type {
+  BallEventDto,
+  LeaderboardEventDto,
+  MatchSummaryDto,
+  PlayerRef,
+} from '../../shared/contracts.js';
 import { createScoreDto, type BallKind, type ScoreDto } from '../../shared/cricket.js';
 import {
   applyDelivery,
@@ -8,40 +13,21 @@ import {
 } from '../cricket/engine.js';
 import { drawDeliveryOutcome } from '../cricket/rng.js';
 import { DEMO_MATCH_ID, getPlayerById } from '../cricket/teams.js';
+import { computeNextPredictable } from '../predictions/rules.js';
+import {
+  readLeaderboardWithQueryable,
+  settlePredictionsInTx,
+} from '../predictions/service.js';
+import {
+  FutureCursorError,
+  MatchNotFoundError,
+  toSafeNonNegativeInt,
+} from './errors.js';
+
+export { FutureCursorError, MatchNotFoundError, toSafeNonNegativeInt };
 
 export const DEFAULT_TICK_INTERVAL_MS = 2500;
 export const DEFAULT_BALL_PAGE_SIZE = 200;
-
-export class MatchNotFoundError extends Error {
-  constructor(matchId: string) {
-    super(`Match not found: ${matchId}`);
-    this.name = 'MatchNotFoundError';
-  }
-}
-
-export class FutureCursorError extends Error {
-  constructor(since: number, head: number) {
-    super(`Cursor ${since} is ahead of current sequence ${head}.`);
-    this.name = 'FutureCursorError';
-  }
-}
-
-export function toSafeNonNegativeInt(raw: string | number, field: string): number {
-  if (typeof raw === 'number') {
-    if (!Number.isSafeInteger(raw) || raw < 0) {
-      throw new Error(`Invalid integer value for ${field}.`);
-    }
-    return raw;
-  }
-  if (!/^\d+$/.test(raw)) {
-    throw new Error(`Invalid bigint string for ${field}.`);
-  }
-  const big = BigInt(raw);
-  if (big > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new Error(`Sequence overflow for ${field}.`);
-  }
-  return Number(big);
-}
 
 interface MatchRow {
   id: string;
@@ -54,6 +40,7 @@ interface MatchRow {
   current_state: MatchEngineState;
   next_ball_at: Date;
   updated_at: Date;
+  latest_over?: number | null;
 }
 
 interface BallJoinRow {
@@ -98,6 +85,7 @@ export interface RunTickOptions {
   forceDue?: boolean;
   outcomeOverride?: BallKind;
   afterBallInsertForTest?: (client: pg.PoolClient, ball: BallEventDto) => Promise<void>;
+  afterSettlementForTest?: (client: pg.PoolClient, ball: BallEventDto) => Promise<void>;
 }
 
 export interface StreamBallsSession {
@@ -126,6 +114,8 @@ export interface CreateMatchServiceOptions {
   now?: () => number;
   drawOutcome?: (rngState: number, freeHit: boolean) => { kind: BallKind; nextRngState: number };
   onCommitted?: (ball: BallEventDto) => void | Promise<void>;
+  onSummaryCommitted?: (summary: MatchSummaryDto) => void | Promise<void>;
+  onLeaderboardChanged?: (event: LeaderboardEventDto) => void | Promise<void>;
   onPostCommitError?: (error: unknown) => void;
 }
 
@@ -142,6 +132,10 @@ function toMatchSummary(row: MatchRow): MatchSummaryDto {
   const state = row.current_state;
   const lastSeq = toSafeNonNegativeInt(row.last_seq, 'last_seq');
   const innings = state.innings === 2 ? 2 : 1;
+  const latestOver =
+    row.latest_over !== undefined && row.latest_over !== null
+      ? { over: row.latest_over }
+      : null;
   return {
     id: row.id,
     title: row.title,
@@ -161,6 +155,7 @@ function toMatchSummary(row: MatchRow): MatchSummaryDto {
     inningsComplete: state.inningsComplete,
     matchComplete: state.matchComplete,
     lastResult: state.lastResult,
+    nextPredictable: computeNextPredictable(state, latestOver),
     nextBallAt: row.next_ball_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -211,9 +206,18 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
 
   async function listMatches(): Promise<MatchSummaryDto[]> {
     const result = await pool.query<MatchRow>(
-      `SELECT id, title, home_team, away_team, cycle, innings, last_seq, current_state, next_ball_at, updated_at
-       FROM matches
-       ORDER BY id ASC`,
+      `SELECT
+         m.id, m.title, m.home_team, m.away_team, m.cycle, m.innings, m.last_seq,
+         m.current_state, m.next_ball_at, m.updated_at,
+         (
+           SELECT b.over_no
+           FROM balls b
+           WHERE b.match_id = m.id AND b.cycle = m.cycle AND b.innings = m.innings
+           ORDER BY b.seq DESC
+           LIMIT 1
+         ) AS latest_over
+       FROM matches m
+       ORDER BY m.id ASC`,
     );
     return result.rows.map(toMatchSummary);
   }
@@ -250,7 +254,13 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
     const matchId = tickOptions.matchId ?? DEMO_MATCH_ID;
     const client = await pool.connect();
     let destroyClient = false;
-    let committed: { ball: BallEventDto; nextBallAt: Date; state: MatchEngineState };
+    let committed: {
+      ball: BallEventDto;
+      summary: MatchSummaryDto;
+      leaderboardEvent: LeaderboardEventDto | null;
+      nextBallAt: Date;
+      state: MatchEngineState;
+    };
 
     try {
       await client.query('BEGIN');
@@ -302,8 +312,14 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
         nextRngState: outcomeStep.nextRngState,
       });
 
-      const { ball, nextState, legalIndexBefore, startedNewInnings, completedInningsResult } =
-        applied;
+      const {
+        ball,
+        nextState,
+        legalIndexBefore,
+        startedNewInnings,
+        startedNewCycle,
+        completedInningsResult,
+      } = applied;
 
       if (startedNewInnings) {
         await client.query(
@@ -411,8 +427,49 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
         ],
       );
 
+      // Settle completed/partial over and void never-started overs strictly inside the tick transaction.
+      const settleCompletedOver = ball.isLegal && ball.score.legalBalls % 6 === 0;
+      const settlement = await settlePredictionsInTx(client, {
+        matchId,
+        cycle: ball.cycle,
+        innings: ball.innings,
+        over: ball.over,
+        settleCompletedOver,
+        inningsEnded: nextState.inningsComplete,
+      });
+
+      if (tickOptions.afterSettlementForTest) {
+        await tickOptions.afterSettlementForTest(client, ball);
+      }
+
+      let leaderboardEvent: LeaderboardEventDto | null = null;
+      if (settlement.settledCount > 0 || settlement.voidedCount > 0 || startedNewCycle) {
+        const board = await readLeaderboardWithQueryable(client, matchId);
+        leaderboardEvent = {
+          type: 'leaderboard',
+          matchId: board.matchId,
+          cycle: board.cycle,
+          asOfSeq: board.asOfSeq,
+          leaderboard: board.leaderboard,
+        };
+      }
+
+      const summary = toMatchSummary({
+        id: matchId,
+        title: matchRow.title,
+        home_team: matchRow.home_team,
+        away_team: matchRow.away_team,
+        cycle: nextState.cycle,
+        innings: nextState.innings,
+        last_seq: seq,
+        current_state: nextState,
+        next_ball_at: nextBallAt,
+        updated_at: occurredAtDate,
+        latest_over: ball.over,
+      });
+
       await client.query('COMMIT');
-      committed = { ball, nextBallAt, state: nextState };
+      committed = { ball, summary, leaderboardEvent, nextBallAt, state: nextState };
     } catch (error) {
       try {
         await client.query('ROLLBACK');
@@ -424,9 +481,26 @@ export function createMatchService(options: CreateMatchServiceOptions): MatchSer
       client.release(destroyClient);
     }
 
+    // Always publish ball first, then non-ball summary/leaderboard updates outside the DB lock.
     if (options.onCommitted) {
       try {
         await options.onCommitted(committed.ball);
+      } catch (callbackError) {
+        options.onPostCommitError?.(callbackError);
+      }
+    }
+
+    if (options.onSummaryCommitted) {
+      try {
+        await options.onSummaryCommitted(committed.summary);
+      } catch (callbackError) {
+        options.onPostCommitError?.(callbackError);
+      }
+    }
+
+    if (committed.leaderboardEvent && options.onLeaderboardChanged) {
+      try {
+        await options.onLeaderboardChanged(committed.leaderboardEvent);
       } catch (callbackError) {
         options.onPostCommitError?.(callbackError);
       }

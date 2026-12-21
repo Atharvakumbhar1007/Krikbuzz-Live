@@ -101,6 +101,8 @@ function openClient(wsUrl) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl);
     const receipts = [];
+    const summaryEvents = [];
+    const leaderboardEvents = [];
     const timer = setTimeout(() => {
       ws.terminate();
       reject(new Error(`WebSocket open timed out: ${wsUrl}`));
@@ -108,7 +110,7 @@ function openClient(wsUrl) {
 
     ws.once('open', () => {
       clearTimeout(timer);
-      resolve({ ws, receipts });
+      resolve({ ws, receipts, summaryEvents, leaderboardEvents });
     });
     ws.once('error', (err) => {
       clearTimeout(timer);
@@ -117,6 +119,17 @@ function openClient(wsUrl) {
     ws.on('message', (raw) => {
       const receivedAtMs = Date.now();
       const parsed = JSON.parse(raw.toString('utf8'));
+      if (parsed.type === 'match_summary') {
+        summaryEvents.push(parsed);
+        return;
+      }
+      if (parsed.type === 'leaderboard') {
+        leaderboardEvents.push(parsed);
+        return;
+      }
+      if (parsed.type !== 'ball') {
+        return;
+      }
       receipts.push({
         ball: parsed,
         seq: parsed.seq,
@@ -146,6 +159,71 @@ async function runLoad(baseUrl, envLabel) {
     Array.from({ length: clientCount }, () => openClient(`${wsBase}/ws?matchId=demo&since=${startSeq}`)),
   );
   console.log(`ALL_CLIENTS_READY=${clients.length}`);
+
+  // Place two live predictions on the freshly-read next eligible over so settlement
+  // leaderboard traffic runs concurrently with the 50-client ball broadcast check.
+  let settlementOverTarget = null;
+  let settlementBaselineBoards = [];
+  try {
+    const signupResA = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `probe-a-${Date.now()}@example.com`,
+        password: 'probe-password-123',
+        name: 'Probe Fan A',
+      }),
+    });
+    const signupResB = await fetch(`${baseUrl}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: `probe-b-${Date.now()}@example.com`,
+        password: 'probe-password-123',
+        name: 'Probe Fan B',
+      }),
+    });
+    if (signupResA.status === 201 && signupResB.status === 201) {
+      const tokA = (await signupResA.json()).token;
+      const tokB = (await signupResB.json()).token;
+      // Read fresh eligibility AFTER signup hashing so over 1 locking right at boot never skips the check.
+      const freshSnapRes = await fetch(`${baseUrl}/api/matches`);
+      const freshDemo = freshSnapRes.ok
+        ? (await freshSnapRes.json()).matches.find((m) => m.id === 'demo')
+        : null;
+      const target = freshDemo?.nextPredictable ?? null;
+      if (target) {
+        const pA = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokA}` },
+          body: JSON.stringify({
+            innings: target.innings,
+            over: target.over,
+            bucket: '6-10',
+            expectedCycle: target.cycle,
+          }),
+        });
+        const pB = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokB}` },
+          body: JSON.stringify({
+            innings: target.innings,
+            over: target.over,
+            bucket: '0-5',
+            expectedCycle: target.cycle,
+          }),
+        });
+        if (pA.status === 201 && pB.status === 201) {
+          settlementOverTarget = target;
+          settlementBaselineBoards = clients.map((c) => c.leaderboardEvents.length);
+        } else {
+          console.log(`SETTLEMENT_CHECK_SKIPPED statusA=${pA.status} statusB=${pB.status}`);
+        }
+      }
+    }
+  } catch {
+    // Optional settlement check degrades cleanly if auth rate limit applies on external target.
+  }
 
   try {
     // Wait until every client receives at least `targetBalls` live deliveries.
@@ -219,7 +297,20 @@ async function runLoad(baseUrl, envLabel) {
     const p99 = percentile(sortedLat, 99);
     const maxLat = sortedLat[sortedLat.length - 1] ?? 0;
 
+    const totalSummaryEvents = clients.reduce((sum, c) => sum + c.summaryEvents.length, 0);
+    const totalLeaderboardEvents = clients.reduce((sum, c) => sum + c.leaderboardEvents.length, 0);
     console.log(`RECEIPTS total=${latencies.length} expected=${clientCount * targetBalls} missing=${missingCount} duplicates=${duplicateCount} outOfOrder=${outOfOrderCount} restMismatch=${mismatchCount}`);
+    console.log(`NON_BALL_EVENTS summaryTotal=${totalSummaryEvents} leaderboardTotal=${totalLeaderboardEvents}`);
+    if (settlementOverTarget) {
+      const clientsWithLeaderboard = clients.filter(
+        (c, idx) => c.leaderboardEvents.length > (settlementBaselineBoards[idx] ?? 0),
+      ).length;
+      const lbRes = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
+      const lbJson = lbRes.status === 200 ? await lbRes.json() : { leaderboard: [] };
+      console.log(
+        `SETTLEMENT_CHECK target=inn${settlementOverTarget.innings}-ov${settlementOverTarget.over} clientsReceivedBoard=${clientsWithLeaderboard}/${clients.length} settledEntrants=${lbJson.leaderboard.length}`,
+      );
+    }
     console.log(`LATENCY_MS env=${envLabel} min=${minLat} avg=${avgLat} p50=${p50} p95=${p95} p99=${p99} max=${maxLat} threshold=<${maxLatencyMs}`);
     console.log(`GEN_GAP_MS min=${minGenGapMs} max=${maxGenGapMs}`);
     if (envLabel === 'remote') {
@@ -282,6 +373,13 @@ async function runLoad(baseUrl, envLabel) {
     assert.equal(reconMissing, 0, `Reconnect missing: ${reconMissing}`);
     assert.equal(reconDuplicates, 0, `Reconnect duplicates: ${reconDuplicates}`);
     assert.equal(reconOutOfOrder, 0, `Reconnect outOfOrder: ${reconOutOfOrder}`);
+    assert.ok(maxGenGapMs <= 3000, `Generation gap exceeded 3000ms: ${maxGenGapMs}`);
+    if (settlementOverTarget) {
+      const clientsWithBoard = clients.filter(
+        (c, idx) => c.leaderboardEvents.length > (settlementBaselineBoards[idx] ?? 0),
+      ).length;
+      assert.equal(clientsWithBoard, clients.length, `Not all clients received settlement leaderboard: ${clientsWithBoard}/${clients.length}`);
+    }
   } finally {
     for (const c of clients) {
       if (c.ws.readyState === WebSocket.OPEN || c.ws.readyState === WebSocket.CONNECTING) {

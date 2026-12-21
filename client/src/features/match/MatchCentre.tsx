@@ -1,3 +1,9 @@
+import { useCallback, useEffect, useRef } from 'react';
+import type { LeaderboardEventDto } from '../../../../shared/contracts';
+import { useAuth } from '../auth/authContextValue';
+import { LeaderboardPanel } from '../predictions/LeaderboardPanel';
+import { PredictionsPanel } from '../predictions/PredictionsPanel';
+import { usePredictions } from '../predictions/usePredictions';
 import {
   describeBallFactual,
   selectCurrentOverEntries,
@@ -5,6 +11,17 @@ import {
 } from './matchStore';
 import { useMatchFeed } from './useMatchFeed';
 import styles from './MatchCentre.module.css';
+
+export interface MatchDiagnosticsSnapshot {
+  connectionStatus: MatchConnectionStatus;
+  cycle: number | null;
+  lastContiguousSeq: number;
+  snapshotSeq: number | null;
+  pendingAheadSnapshotSeq: number | null;
+  leaderboardAsOfSeq: number;
+  leaderboardCycle: number | null;
+  nextPredictableLabel: string;
+}
 
 const STATUS_META: Record<MatchConnectionStatus, { label: string; tone: string }> = {
   loading: { label: 'Loading', tone: 'warn' },
@@ -25,12 +42,83 @@ function formatTimeUtcLocal(iso: string): string {
   });
 }
 
-export function MatchCentre() {
-  const { state, retry } = useMatchFeed('demo');
+export function MatchCentre({
+  onDiagnosticsChange,
+}: {
+  onDiagnosticsChange?: (diag: MatchDiagnosticsSnapshot) => void;
+}) {
+  const { session, clearSession, requestSignInFromMatch } = useAuth();
+
+  const onLeaderboardEventRef = useRef<(event: LeaderboardEventDto) => void>(() => {});
+  const onReconnectedRef = useRef<() => void>(() => {});
+
+  const handleLeaderboardEvent = useCallback((event: LeaderboardEventDto) => {
+    onLeaderboardEventRef.current(event);
+  }, []);
+
+  const handleReconnected = useCallback(() => {
+    onReconnectedRef.current();
+  }, []);
+
+  const { state, retry, refreshMatchSnapshot } = useMatchFeed('demo', {
+    onLeaderboardEvent: handleLeaderboardEvent,
+    onReconnected: handleReconnected,
+  });
+
+  const predictions = usePredictions({
+    matchId: 'demo',
+    session,
+    currentCycle: state.match?.cycle ?? null,
+    onUnauthorized: clearSession,
+    onRefreshEligibility: refreshMatchSnapshot,
+  });
+
+  useEffect(() => {
+    onLeaderboardEventRef.current = predictions.handleLeaderboardEvent;
+  }, [predictions.handleLeaderboardEvent]);
+
+  useEffect(() => {
+    onReconnectedRef.current = predictions.handleReconnected;
+  }, [predictions.handleReconnected]);
+
   const { match, displayScore, entries, connectionStatus, caughtUpNotice, error } = state;
   const statusInfo = STATUS_META[connectionStatus];
   const currentOver = selectCurrentOverEntries(entries, match, displayScore);
   const reverseFeed = [...entries].reverse();
+
+  // Prefer authoritative live match summary nextPredictable; fall back to private /me snapshot.
+  const nextPredictable =
+    match !== null
+      ? match.nextPredictable
+      : predictions.myState.serverNextPredictable;
+
+  const isConnectionReady =
+    connectionStatus === 'live' || connectionStatus === 'connecting';
+
+  useEffect(() => {
+    onDiagnosticsChange?.({
+      connectionStatus,
+      cycle: match?.cycle ?? null,
+      lastContiguousSeq: state.lastContiguousSeq,
+      snapshotSeq: match?.lastSeq ?? null,
+      pendingAheadSnapshotSeq: state.pendingAheadSnapshot?.lastSeq ?? null,
+      leaderboardAsOfSeq: predictions.boardState.asOfSeq,
+      leaderboardCycle: predictions.boardState.cycle,
+      nextPredictableLabel: nextPredictable
+        ? `Cycle ${nextPredictable.cycle}, Inn ${nextPredictable.innings}, Over ${nextPredictable.over}`
+        : 'Closed',
+    });
+  }, [
+    onDiagnosticsChange,
+    connectionStatus,
+    match?.cycle,
+    match?.lastSeq,
+    state.lastContiguousSeq,
+    state.pendingAheadSnapshot?.lastSeq,
+    predictions.boardState.asOfSeq,
+    predictions.boardState.cycle,
+    nextPredictable,
+  ]);
 
   const runsNeeded =
     match && match.target !== null && displayScore
@@ -43,7 +131,7 @@ export function MatchCentre() {
         {state.announcement}
       </div>
 
-      {/* Sticky broadcast scoreboard header */}
+      {/* Sticky broadcast scoreboard header (fan-facing; technical sequence ids live in Diagnostics) */}
       <section className={styles.scoreHeader} aria-label="Live scoreboard">
         <div className={styles.scoreTopRow}>
           <span className={styles.simLabel}>Simulated live</span>
@@ -58,12 +146,10 @@ export function MatchCentre() {
             <div className={styles.matchMetaRow}>
               <p className={styles.battingTeam}>{match.battingTeam}</p>
               <span className={styles.inningsTag}>
-                {match.innings === 1 ? '1st Inn' : '2nd Inn'} · Cycle {match.cycle}
+                {match.innings === 1 ? '1st Innings' : '2nd Innings'}
               </span>
             </div>
-            <p className={styles.versusLine}>
-              vs {match.bowlingTeam}
-            </p>
+            <p className={styles.versusLine}>vs {match.bowlingTeam}</p>
 
             <div className={styles.scoreMainRow}>
               <div className={styles.scorePrimary}>
@@ -88,12 +174,11 @@ export function MatchCentre() {
               {match.freeHit && !match.inningsComplete && (
                 <span className={styles.freeHitChip}>Free hit</span>
               )}
-              <span className={styles.seqChip}>seq {state.lastContiguousSeq}</span>
             </div>
 
             {match.matchComplete && match.lastResult && (
               <p className={styles.resultBanner}>
-                {match.lastResult.summary} Next match cycle begins on the next delivery.
+                {match.lastResult.summary} Next match begins on the next delivery.
               </p>
             )}
             {match.inningsComplete && !match.matchComplete && (
@@ -117,8 +202,7 @@ export function MatchCentre() {
           Caught up on {caughtUpNotice.count} {caughtUpNotice.count === 1 ? 'ball' : 'balls'}
           {caughtUpNotice.wickets > 0
             ? ` · ${caughtUpNotice.wickets} ${caughtUpNotice.wickets === 1 ? 'wicket' : 'wickets'}`
-            : ''}{' '}
-          (seq {caughtUpNotice.fromSeq}–{caughtUpNotice.toSeq})
+            : ''}
         </div>
       )}
 
@@ -142,138 +226,168 @@ export function MatchCentre() {
         </div>
       )}
 
-      {/* Active crease snapshot (always sourced from consistent REST snapshot, never pre-delivery ball DTO) */}
-      {match && (
-        <section className={styles.card} aria-labelledby="crease-heading">
+      {/* Responsive layout: single column on phones (predictions below over), two columns on desktop */}
+      <div className={styles.dashboardGrid}>
+        {match && (
+          <section className={`${styles.card} ${styles.areaCrease}`} aria-labelledby="crease-heading">
+            <div className={styles.cardHeader}>
+              <h2 id="crease-heading" className={styles.cardTitle}>
+                At the crease
+              </h2>
+              <span className={styles.cardSub}>
+                {match.innings === 1 ? '1st innings' : '2nd innings'}
+              </span>
+            </div>
+
+            {match.inningsComplete ? (
+              <p className={styles.emptyText}>
+                {match.matchComplete
+                  ? 'Match completed. New opening pair takes the crease on the next delivery.'
+                  : 'Innings break. Chasing openers take the crease on the next delivery.'}
+              </p>
+            ) : (
+              <div className={styles.creaseGrid}>
+                <div className={styles.playerSlot}>
+                  <span className={styles.playerRole}>Striker *</span>
+                  <span className={styles.playerName}>{match.striker?.name ?? '—'}</span>
+                </div>
+                <div className={styles.playerSlot}>
+                  <span className={styles.playerRole}>Non-striker</span>
+                  <span className={styles.playerName}>{match.nonStriker?.name ?? '—'}</span>
+                </div>
+                <div className={styles.playerSlot}>
+                  <span className={styles.playerRole}>Bowler</span>
+                  <span className={styles.playerName}>{match.bowler?.name ?? '—'}</span>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        <section className={`${styles.card} ${styles.areaOver}`} aria-labelledby="over-heading">
           <div className={styles.cardHeader}>
-            <h2 id="crease-heading" className={styles.cardTitle}>
-              At the crease
+            <h2 id="over-heading" className={styles.cardTitle}>
+              Over {currentOver.overNumber}
             </h2>
-            <span className={styles.cardSub}>Snapshot seq {match.lastSeq}</span>
+            <span className={styles.cardSub}>Extras retained</span>
           </div>
 
-          {match.inningsComplete ? (
-            <p className={styles.emptyText}>
-              {match.matchComplete
-                ? 'Match completed. New opening pair takes the crease on the next delivery.'
-                : 'Innings break. Chasing openers take the crease on the next delivery.'}
-            </p>
-          ) : (
-            <div className={styles.creaseGrid}>
-              <div className={styles.playerSlot}>
-                <span className={styles.playerRole}>Striker *</span>
-                <span className={styles.playerName}>{match.striker?.name ?? '—'}</span>
-              </div>
-              <div className={styles.playerSlot}>
-                <span className={styles.playerRole}>Non-striker</span>
-                <span className={styles.playerName}>{match.nonStriker?.name ?? '—'}</span>
-              </div>
-              <div className={styles.playerSlot}>
-                <span className={styles.playerRole}>Bowler</span>
-                <span className={styles.playerName}>{match.bowler?.name ?? '—'}</span>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Current over strip retaining illegal extra deliveries alongside 6 legal slots */}
-      <section className={styles.card} aria-labelledby="over-heading">
-        <div className={styles.cardHeader}>
-          <h2 id="over-heading" className={styles.cardTitle}>
-            Over {currentOver.overNumber}
-          </h2>
-          <span className={styles.cardSub}>Extras retained</span>
-        </div>
-
-        <div className={styles.overStrip} role="list" aria-label={`Deliveries in over ${currentOver.overNumber}`}>
-          {currentOver.entries.map((entry) => {
-            const desc = describeBallFactual(entry.ball);
-            return (
-              <span
-                key={entry.ball.seq}
-                role="listitem"
-                className={styles.overBall}
-                data-tone={desc.tone}
-                data-animate={entry.animateLive ? 'true' : 'false'}
-                title={`seq ${entry.ball.seq}: ${desc.headline}`}
-              >
-                {desc.badge}
-              </span>
-            );
-          })}
-          {Array.from({ length: currentOver.emptyLegalSlots }).map((_, idx) => (
-            <span
-              key={`empty-${idx}`}
-              className={styles.overBallEmpty}
-              aria-hidden="true"
-            />
-          ))}
-        </div>
-      </section>
-
-      {/* Chronological delivery history (factual descriptions only — zero invented commentary) */}
-      <section className={styles.card} aria-labelledby="feed-heading">
-        <div className={styles.cardHeader}>
-          <h2 id="feed-heading" className={styles.cardTitle}>
-            Recent deliveries
-          </h2>
-          <span className={styles.cardSub}>
-            {reverseFeed.length > 0 ? `${reverseFeed.length} shown` : 'Live stream'}
-          </span>
-        </div>
-
-        {reverseFeed.length === 0 ? (
-          <p className={styles.emptyText}>
-            {connectionStatus === 'loading'
-              ? 'Loading delivery history…'
-              : 'No balls bowled yet. First delivery arrives automatically.'}
-          </p>
-        ) : (
-          <ol className={styles.feedList}>
-            {reverseFeed.map((entry) => {
-              const { ball } = entry;
-              const desc = describeBallFactual(ball);
+          <div
+            className={styles.overStrip}
+            role="list"
+            aria-label={`Deliveries in over ${currentOver.overNumber}`}
+          >
+            {currentOver.entries.map((entry) => {
+              const desc = describeBallFactual(entry.ball);
               return (
-                <li
-                  key={`${ball.matchId}-${ball.seq}`}
-                  className={styles.feedItem}
+                <span
+                  key={entry.ball.seq}
+                  role="listitem"
+                  className={styles.overBall}
                   data-tone={desc.tone}
                   data-animate={entry.animateLive ? 'true' : 'false'}
+                  title={desc.headline}
                 >
-                  <div className={styles.feedBadgeCol}>
-                    <span className={styles.feedBallBadge} data-tone={desc.tone}>
-                      {desc.badge}
-                    </span>
-                    <span className={styles.feedOverLabel}>{desc.legalLabel}</span>
-                  </div>
-
-                  <div className={styles.feedBody}>
-                    <div className={styles.feedHeadlineRow}>
-                      <span className={styles.feedHeadline}>{desc.headline}</span>
-                      <span className={styles.feedScore}>
-                        {ball.score.runs}/{ball.score.wickets}
-                      </span>
-                    </div>
-                    <p className={styles.feedMeta}>{desc.meta}</p>
-                    <div className={styles.feedTagsRow}>
-                      <span className={styles.feedTag}>
-                        Inn {ball.innings} · Cyc {ball.cycle} · #{ball.seq}
-                      </span>
-                      <span className={styles.feedTime}>
-                        {formatTimeUtcLocal(ball.occurredAt)}
-                      </span>
-                      {entry.isReplayed && (
-                        <span className={styles.replayTag}>Replayed</span>
-                      )}
-                    </div>
-                  </div>
-                </li>
+                  {desc.badge}
+                </span>
               );
             })}
-          </ol>
-        )}
-      </section>
+            {Array.from({ length: currentOver.emptyLegalSlots }).map((_, idx) => (
+              <span
+                key={`empty-${idx}`}
+                className={styles.overBallEmpty}
+                aria-hidden="true"
+              />
+            ))}
+          </div>
+        </section>
+
+        <div className={styles.areaSide}>
+          <PredictionsPanel
+            session={session}
+            nextPredictable={nextPredictable}
+            matchComplete={match?.matchComplete ?? false}
+            inningsComplete={match?.inningsComplete ?? false}
+            isConnectionReady={isConnectionReady}
+            myState={predictions.myState}
+            onSubmit={predictions.submitPrediction}
+            onSignInRequested={requestSignInFromMatch}
+            onRetryHistory={() => {
+              void predictions.refreshMyPredictions();
+            }}
+          />
+
+          <LeaderboardPanel
+            boardState={predictions.boardState}
+            currentUserId={session?.user.id ?? null}
+            onRetry={() => {
+              void predictions.refreshLeaderboard();
+            }}
+          />
+        </div>
+
+        <section className={`${styles.card} ${styles.areaFeed}`} aria-labelledby="feed-heading">
+          <div className={styles.cardHeader}>
+            <h2 id="feed-heading" className={styles.cardTitle}>
+              Recent deliveries
+            </h2>
+            <span className={styles.cardSub}>
+              {reverseFeed.length > 0 ? `${reverseFeed.length} shown` : 'Live stream'}
+            </span>
+          </div>
+
+          {reverseFeed.length === 0 ? (
+            <p className={styles.emptyText}>
+              {connectionStatus === 'loading'
+                ? 'Loading delivery history…'
+                : 'No balls bowled yet. First delivery arrives automatically.'}
+            </p>
+          ) : (
+            <ol className={styles.feedList}>
+              {reverseFeed.map((entry) => {
+                const { ball } = entry;
+                const desc = describeBallFactual(ball);
+                return (
+                  <li
+                    key={`${ball.matchId}-${ball.seq}`}
+                    className={styles.feedItem}
+                    data-tone={desc.tone}
+                    data-animate={entry.animateLive ? 'true' : 'false'}
+                  >
+                    <div className={styles.feedBadgeCol}>
+                      <span className={styles.feedBallBadge} data-tone={desc.tone}>
+                        {desc.badge}
+                      </span>
+                      <span className={styles.feedOverLabel}>{desc.legalLabel}</span>
+                    </div>
+
+                    <div className={styles.feedBody}>
+                      <div className={styles.feedHeadlineRow}>
+                        <span className={styles.feedHeadline}>{desc.headline}</span>
+                        <span className={styles.feedScore}>
+                          {ball.score.runs}/{ball.score.wickets}
+                        </span>
+                      </div>
+                      <p className={styles.feedMeta}>{desc.meta}</p>
+                      <div className={styles.feedTagsRow}>
+                        <span className={styles.feedTag}>
+                          {ball.innings === 1 ? '1st Inn' : '2nd Inn'} · Over {ball.over}
+                        </span>
+                        <span className={styles.feedTime}>
+                          {formatTimeUtcLocal(ball.occurredAt)}
+                        </span>
+                        {entry.isReplayed && (
+                          <span className={styles.replayTag}>Replayed</span>
+                        )}
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

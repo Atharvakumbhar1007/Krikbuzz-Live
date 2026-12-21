@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-04-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-05-Review.zip');
 
-// Explicit allowlist of reviewed Phase 01–04 files.
+// Explicit allowlist of reviewed Phase 01–05 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -18,6 +18,8 @@ const ALLOWLIST = [
   'client/index.html',
   'client/src/App.module.css',
   'client/src/App.tsx',
+  'client/src/features/auth/AuthContext.tsx',
+  'client/src/features/auth/authContextValue.ts',
   'client/src/features/auth/AuthPanel.module.css',
   'client/src/features/auth/AuthPanel.tsx',
   'client/src/features/auth/authClient.ts',
@@ -25,6 +27,11 @@ const ALLOWLIST = [
   'client/src/features/match/MatchCentre.tsx',
   'client/src/features/match/matchStore.ts',
   'client/src/features/match/useMatchFeed.ts',
+  'client/src/features/predictions/LeaderboardPanel.tsx',
+  'client/src/features/predictions/Predictions.module.css',
+  'client/src/features/predictions/PredictionsPanel.tsx',
+  'client/src/features/predictions/predictionsClient.ts',
+  'client/src/features/predictions/usePredictions.ts',
   'client/src/healthClient.ts',
   'client/src/main.tsx',
   'compose.yaml',
@@ -32,14 +39,17 @@ const ALLOWLIST = [
   'docs/PHASE_02.md',
   'docs/PHASE_03.md',
   'docs/PHASE_04.md',
+  'docs/PHASE_05.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
   'docs/evidence/phase-03.md',
   'docs/evidence/phase-04.md',
+  'docs/evidence/phase-05.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
   'migrations/002_sessions.sql',
   'migrations/003_match_engine.sql',
+  'migrations/004_predictions.sql',
   'package-lock.json',
   'package.json',
   'scripts/dev.mjs',
@@ -61,9 +71,13 @@ const ALLOWLIST = [
   'server/db/migrate.ts',
   'server/db/pool.ts',
   'server/main.ts',
+  'server/matches/errors.ts',
   'server/matches/routes.ts',
   'server/matches/scheduler.ts',
   'server/matches/service.ts',
+  'server/predictions/routes.ts',
+  'server/predictions/rules.ts',
+  'server/predictions/service.ts',
   'server/realtime/hub.ts',
   'server/realtime/protocol.ts',
   'shared/contracts.ts',
@@ -74,9 +88,11 @@ const ALLOWLIST = [
   'tests/integration/auth.test.ts',
   'tests/integration/db.test.ts',
   'tests/integration/matches.test.ts',
+  'tests/integration/predictions.test.ts',
   'tests/integration/realtime.test.ts',
   'tests/integration/startupRecovery.test.ts',
   'tests/unit/cricket.test.ts',
+  'tests/unit/predictionsAndStore.test.ts',
   'tests/unit/realtimeAndStore.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',

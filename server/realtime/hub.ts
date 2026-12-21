@@ -1,7 +1,11 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { BallEventDto } from '../../shared/contracts.js';
+import type {
+  BallEventDto,
+  LeaderboardEventDto,
+  MatchSummaryDto,
+} from '../../shared/contracts.js';
 import {
   DEFAULT_BALL_PAGE_SIZE,
   FutureCursorError,
@@ -34,6 +38,8 @@ export interface RealtimeHub {
   start: () => void;
   close: () => Promise<void>;
   enqueueCommittedBall: (ball: BallEventDto) => boolean;
+  enqueueMatchSummary: (summary: MatchSummaryDto) => boolean;
+  enqueueLeaderboardUpdate: (event: LeaderboardEventDto) => boolean;
   runRepairCheckOnce: () => Promise<void>;
   getSubscriberCount: (matchId?: string) => number;
 }
@@ -660,11 +666,61 @@ export function createRealtimeHub(options: RealtimeHubOptions): RealtimeHub {
     return total;
   }
 
+  function broadcastLiveSecondary(matchId: string, payload: string): boolean {
+    if (closed) {
+      return false;
+    }
+    const subs = subscribersByMatch.get(matchId);
+    if (!subs || subs.size === 0) {
+      return true;
+    }
+    const byteLength = Buffer.byteLength(payload, 'utf8');
+    setImmediate(() => {
+      if (closed) {
+        return;
+      }
+      const currentSubs = subscribersByMatch.get(matchId);
+      if (!currentSubs || currentSubs.size === 0) {
+        return;
+      }
+      for (const client of Array.from(currentSubs)) {
+        // Secondary events (match_summary, leaderboard) never buffer during replay or move ball cursors.
+        if (client.mode !== 'live' || client.ws.readyState !== WebSocket.OPEN) {
+          continue;
+        }
+        if (client.ws.bufferedAmount + byteLength > maxBufferedBytes) {
+          disconnectSlowClient(client);
+          continue;
+        }
+        try {
+          client.ws.send(payload, { compress: false });
+        } catch {
+          removeSubscriber(client);
+          client.ws.terminate();
+        }
+      }
+    });
+    return true;
+  }
+
+  function enqueueMatchSummary(summary: MatchSummaryDto): boolean {
+    return broadcastLiveSecondary(
+      summary.id,
+      JSON.stringify({ type: 'match_summary', match: summary }),
+    );
+  }
+
+  function enqueueLeaderboardUpdate(event: LeaderboardEventDto): boolean {
+    return broadcastLiveSecondary(event.matchId, JSON.stringify(event));
+  }
+
   return {
     attach,
     start,
     close,
     enqueueCommittedBall,
+    enqueueMatchSummary,
+    enqueueLeaderboardUpdate,
     runRepairCheckOnce,
     getSubscriberCount,
   };

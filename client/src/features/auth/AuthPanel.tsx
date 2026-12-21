@@ -2,18 +2,12 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import {
   loginRequestSchema,
   signupRequestSchema,
-  type PublicUser,
 } from '../../../../shared/contracts';
 import { loginRequest, logoutRequest, signupRequest } from './authClient';
+import { useAuth } from './authContextValue';
 import styles from './AuthPanel.module.css';
 
 type AuthMode = 'login' | 'signup';
-
-interface SessionState {
-  // Token stays strictly in React memory (never persisted to storage, cookies, or URLs).
-  token: string;
-  user: PublicUser;
-}
 
 interface FieldErrors {
   name?: string;
@@ -42,7 +36,9 @@ function mapZodFieldErrors(
   return next;
 }
 
-export function AuthPanel() {
+export function AuthPanel({ onAuthenticated }: { onAuthenticated?: () => void }) {
+  const { session, setSession, clearSession, returnToMatchAfterAuth, consumeReturnToMatch } =
+    useAuth();
   const idPrefix = useId();
   const [mode, setMode] = useState<AuthMode>('login');
   const [name, setName] = useState('');
@@ -54,7 +50,6 @@ export function AuthPanel() {
     'Browsing anonymously. Sign in or create an account when ready.',
   );
   const [submitting, setSubmitting] = useState(false);
-  const [session, setSession] = useState<SessionState | null>(null);
   const [revocationError, setRevocationError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -161,6 +156,9 @@ export function AuthPanel() {
         user: result.data.user,
       });
       setStatusMessage(`Signed in as ${result.data.user.name} (${result.data.user.role}).`);
+      if (consumeReturnToMatch()) {
+        onAuthenticated?.();
+      }
     } finally {
       if (activeControllerRef.current === controller) {
         activeControllerRef.current = null;
@@ -194,7 +192,7 @@ export function AuthPanel() {
       }
 
       if (result.ok) {
-        setSession(null);
+        clearSession();
         setPassword('');
         setServerError(null);
         setStatusMessage('Signed out. Your session has been revoked.');
@@ -202,7 +200,7 @@ export function AuthPanel() {
       }
 
       if (result.status === 401) {
-        setSession(null);
+        clearSession();
         setPassword('');
         setServerError('Your session expired or was already revoked. Sign in again.');
         setStatusMessage('Session cleared because credentials are no longer valid.');
@@ -247,8 +245,9 @@ export function AuthPanel() {
       </div>
 
       <p className={styles.intro}>
-        Public visitors can view diagnostics without signing in. Authentication stores your session
-        token in memory only — refreshing this page signs the browser out.
+        {returnToMatchAfterAuth && !session
+          ? 'Sign in or create a free fan account to submit your over prediction — you will return straight to the live match.'
+          : 'Public visitors can watch the match and leaderboard without signing in. Authentication stores your session token in memory only — refreshing this page signs the browser out.'}
       </p>
 
       <div className={styles.srOnly} role="status" aria-live="polite" aria-atomic="true">

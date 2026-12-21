@@ -1,0 +1,444 @@
+.card {
+  border-radius: 1rem;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.windowPill,
+.closedPill,
+.cycleTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.windowPill {
+  background-color: rgba(57, 217, 147, 0.16);
+  border: 1px solid #39d993;
+  color: #ccffea;
+}
+
+.closedPill {
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+
+.cycleTag {
+  background-color: rgba(232, 213, 163, 0.14);
+  border: 1px solid rgba(232, 213, 163, 0.45);
+  color: var(--accent-pitch);
+}
+
+.subCopy {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+.infoBox,
+.signInBox,
+.lockedPickBox {
+  border-radius: 0.75rem;
+  padding: 0.85rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.infoBox {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.signInText {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+}
+
+.lockedPickBox {
+  border-color: #39d993;
+  background-color: rgba(15, 64, 45, 0.65);
+}
+
+.lockedPickBadge {
+  align-self: flex-start;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background-color: #165e41;
+  color: #dcfff0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.lockedPickText {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.lockedPickMeta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #c2f7df;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.radioGroup {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.radioLegend {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--accent-pitch);
+  margin-bottom: 0.5rem;
+}
+
+.bucketGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.bucketOption {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.7rem;
+  padding: 0.5rem 0.35rem;
+  border-radius: 0.7rem;
+  border: 1.5px solid var(--border-subtle);
+  background-color: var(--bg-surface-elevated);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.bucketOption[data-selected='true'] {
+  border-color: #39d993;
+  background-color: #134a35;
+}
+
+.bucketOption:has(.radioInput:focus-visible) {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.bucketOption:has(.radioInput:disabled) {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.radioInput {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: inherit;
+}
+
+.bucketLabel {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bucketHint {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.primaryButton,
+.secondaryButton {
+  min-height: 2.75rem;
+  padding: 0.55rem 1rem;
+  border-radius: 0.65rem;
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.primaryButton {
+  border: 1.5px solid var(--accent-pitch);
+  background-color: var(--accent-pitch);
+  color: #0b1c15;
+}
+
+.primaryButton:hover:not(:disabled) {
+  background-color: #f4ead1;
+}
+
+.primaryButton:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.secondaryButton {
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.primaryButton:focus-visible,
+.secondaryButton:focus-visible,
+.linkButton:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.successBanner {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1px solid #39d993;
+  background-color: rgba(15, 64, 45, 0.85);
+  color: #dcfff0;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.errorBanner {
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  border: 1.5px solid #ef5a63;
+  background-color: #3d161b;
+  color: #ffd7da;
+  font-size: 0.82rem;
+}
+
+.warnText {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: #ffedb8;
+}
+
+.emptyText {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.historyBlock {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.historyHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.historyTitle {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--accent-pitch);
+}
+
+.historyList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.historyItem {
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.6rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.historyItem[data-status='settled'] {
+  border-color: rgba(57, 217, 147, 0.42);
+}
+
+.historyTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.historyOver {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.historyCycle {
+  font-weight: 500;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+}
+
+.historyBadge {
+  padding: 0.12rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: var(--text-secondary);
+}
+
+.historyBadge[data-status='settled'] {
+  background-color: rgba(57, 217, 147, 0.2);
+  color: #ccffea;
+}
+
+.historyBadge[data-status='void'] {
+  background-color: rgba(212, 171, 70, 0.18);
+  color: #ffedb8;
+}
+
+.historyDetail {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.boardList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.boardRow {
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 0.6rem;
+  background-color: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.boardRow[data-self='true'] {
+  border-color: #39d993;
+  background-color: rgba(19, 74, 53, 0.85);
+}
+
+.rankCell {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--accent-pitch);
+  font-variant-numeric: tabular-nums;
+}
+
+.nameCell {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.youChip {
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid #39d993;
+  color: #ccffea;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  flex: 0 0 auto;
+}
+
+.pointsCell {
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #6ce8b2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.boardError,
+.boardInlineError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: #ffedb8;
+}
+
+.linkButton {
+  background: transparent;
+  border: 0;
+  padding: 0.2rem 0.35rem;
+  color: var(--accent-pitch);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (min-width: 640px) {
+  .card {
+    padding: 1.2rem 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bucketOption {
+    transition: none;
+  }
+}
