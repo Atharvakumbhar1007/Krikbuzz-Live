@@ -1,6 +1,6 @@
 # Krikbuzz Live — System Architecture
 
-India AI Open 2026 — Full Stack Developer Build  
+India AI Open 2026 — Full Stack Developer Build
 Live Deployment: https://krikbuzz-live-production-1c822e07.up.railway.app
 
 Krikbuzz Live is an AI-powered real-time cricket match centre and installable Progressive Web App (PWA) running as a **single long-running Node.js 24 LTS process** backed by **PostgreSQL 17** and **Groq** (`openai/gpt-oss-20b`). A deterministic, PostgreSQL-locked background simulator produces a live T20 delivery every `2.5s`, while fan chat moderation, per-ball commentary, and database-grounded match Q&A (`Ask the match`) run safely alongside it without ever blocking ball delivery or inventing match statistics.
