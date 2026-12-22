@@ -67,6 +67,9 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
   const defaultBackfillBatch = options.backfillBatchSize ?? 50;
   const now = options.now ?? (() => Date.now());
 
+  // One serial worker per process. This budget only applies to fresh model calls.
+  let nextGenerationAt = 0;
+  const minGenerationGapMs = 3000;
   let running = false;
   let timer: NodeJS.Timeout | null = null;
   let activeRun: Promise<void> | null = null;
@@ -236,10 +239,12 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
        ORDER BY variant_index ASC`,
       [factKey],
     );
-    const cachedVariants = cachedResult.rows;
+    const cachedVariants = cachedResult.rows.filter((row) =>
+      validateCommentaryLine(row.line, job.facts).ok,
+    );
 
     // Finite cache reached -> reuse validated real model line (explicitly recorded as cache_reused).
-    if (cachedVariants.length >= maxCacheVariants) {
+    if (cachedVariants.length >= maxCacheVariants || (cachedVariants.length && now() < nextGenerationAt)) {
       const picked = cachedVariants[job.seq % cachedVariants.length];
       if (picked) {
         const revalidated = validateCommentaryLine(picked.line, job.facts);
@@ -258,8 +263,26 @@ export function createCommentaryWorker(options: CommentaryWorkerOptions): Commen
       }
     }
 
+    // A cache miss during cooldown must not consume a provider attempt or hold a DB lease.
+    const requestTime = now();
+    if (requestTime < nextGenerationAt) {
+      await pool.query(
+        `UPDATE commentary
+         SET status = 'pending', attempts = attempts - 1, lease_expires_at = NULL,
+             next_retry_at = $3::timestamptz, updated_at = $4::timestamptz
+         WHERE match_id = $1 AND seq = $2 AND status = 'processing' AND attempts = $5`,
+        [job.matchId, job.seq, new Date(nextGenerationAt).toISOString(),
+          new Date(requestTime).toISOString(), job.attempts],
+      );
+      return 'retried';
+    }
+    nextGenerationAt = requestTime + minGenerationGapMs;
     // Attempt fresh LLM generation (no DB client held!).
     const gen = await provider.generateLine(job.facts);
+    if (!gen.ok && gen.code === 'rate_limited') {
+      const delay = Math.max(minGenerationGapMs, gen.retryAfterMs || 60000);
+      nextGenerationAt = now() + delay;
+    }
     if (gen.ok) {
       // Persist into finite generic cache if slots remain.
       if (cachedVariants.length < maxCacheVariants) {

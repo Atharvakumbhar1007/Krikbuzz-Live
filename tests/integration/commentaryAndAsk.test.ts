@@ -145,6 +145,22 @@ describe('Phase 07 commentary worker, cache, and REST API (PostgreSQL)', () => {
         attempts: 1,
       });
 
+      // A 429 for seq 2 also pauses fresh calls for seq 1.
+      expect(await worker.processOneJob()).toBe('retried');
+      expect(callCount).toBe(1);
+      const delayed = await pool.query(
+        "SELECT status, attempts, lease_expires_at FROM commentary WHERE match_id = 'demo' AND seq = 1",
+      );
+      expect(delayed.rows[0]).toEqual({ status: 'pending', attempts: 0, lease_expires_at: null });
+      nowMs += 11999;
+      expect(await worker.processOneJob()).toBe('empty');
+      nowMs += 1;
+      // Hold seq 2 back to isolate the expired lease test.
+      await pool.query(
+        "UPDATE commentary SET next_retry_at = $1 WHERE match_id = 'demo' AND seq = 2",
+        [new Date(nowMs + 1000)],
+      );
+
       // Simulate an expired processing lease on seq 1 and verify recovery.
       await pool.query(
         `UPDATE commentary
@@ -159,6 +175,9 @@ describe('Phase 07 commentary worker, cache, and REST API (PostgreSQL)', () => {
       );
       expect(seq1.rows[0]).toEqual({ status: 'completed', provenance: 'fresh' });
 
+      nowMs += 1000;
+      expect(await worker.processOneJob()).toBe('retried');
+      expect(callCount).toBe(2);
       // Advance past retry backoff so seq 2 runs and completes.
       nowMs += 15000;
       expect(await worker.processOneJob()).toBe('completed');
@@ -396,6 +415,22 @@ describe('Phase 07 Ask the Match grounded SQL & HTTP contracts (PostgreSQL)', ()
         nextClassifierResult = { ok: true, intent: { intent: 'top_scorer', innings: null, playerName: null }, provider: 'fixture', model: 'fixture-intent' };
         const tieRes = await app.inject({ method: 'POST', url: '/api/matches/demo/ask', payload: { question: 'Who is top scorer?' } });
         expect(tieRes.json<{ answer: string }>().answer).toContain('tied at 4 bat runs each');
+
+        // Exact shortcuts do not call Groq or silently discard qualifiers.
+        const priorCalls = classifierCalls;
+        nextClassifierResult = { ok: false, reason: 'provider_error' };
+        for (const prompt of ['Who is top scorer?', '  WHO is the TOP scorer ? ']) {
+          expect(await askService.askQuestion('demo', prompt)).toBe(tieRes.json().answer);
+        }
+        for (const prompt of [
+          'What is the current score?', 'How many wickets have fallen?',
+          'What is the run rate?', 'Last completed over total?', 'How many sixes have been hit?',
+        ]) {
+          expect(await askService.askQuestion('demo', prompt)).toContain('through ball #');
+        }
+        expect(classifierCalls).toBe(priorCalls);
+        await expect(askService.askQuestion('demo', 'Who is top scorer in innings 2?'))
+          .rejects.toThrow();
 
         // Batter runs for dc-01 (Aarav Rao) excludes the wide extra (4, NOT 5).
         nextClassifierResult = { ok: true, intent: { intent: 'batter_runs', innings: null, playerName: 'Aarav Rao' }, provider: 'fixture', model: 'fixture-intent' };

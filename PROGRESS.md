@@ -326,4 +326,6 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
 - **Isolated clean-worktree verification:** `npm ci --include=dev --no-audit --no-fund` (`0`), `npm run typecheck` (`0`), `npm run lint` (`0`), `npm test -- --run` (`0`, **`66/66`**), `npm run build` (`0`), `npm run test:integration` (`0`, **`32/32`** using transient env `TEST_DATABASE_URL` with zero `.env` in worktree).
 - **Not performed:** No commit, push, force-push, branch deletion, history rewrite, or deployment.
 
+## 22 December 2026 | AI reliability
 
+Public REST and WebSocket checks passed after migration startup was fixed. Railway reported three upstream 429 errors for Ask on 21 December. A subsequent answer matched stored bat runs. The local shortcut and commentary pacing changes passed 98 tests. Pending deployment and public retesting of shortcuts, free-form questions and sustained commentary coverage. See docs/evidence/phase-08.md.
