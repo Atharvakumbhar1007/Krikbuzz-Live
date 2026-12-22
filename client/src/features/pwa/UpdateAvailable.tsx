@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/Icon';
 import styles from './Pwa.module.css';
 
 export interface UpdateAvailableProps {
@@ -13,9 +14,14 @@ export function UpdateAvailable({ visible, onRefresh, onDismiss }: UpdateAvailab
 
   return (
     <div className={styles.updateBanner} role="status" aria-live="polite">
-      <p className={styles.updateText}>
-        A new version of Krikbuzz Live is available. Refresh when convenient.
-      </p>
+      <div className={styles.updateLead}>
+        <span className={styles.updateIcon}>
+          <Icon name="refresh" size={17} />
+        </span>
+        <p className={styles.updateText}>
+          A new version of Krikbuzz Live is available. Refresh when convenient.
+        </p>
+      </div>
       <div className={styles.updateActions}>
         <button type="button" className={styles.refreshButton} onClick={onRefresh}>
           Refresh app

@@ -4,6 +4,7 @@ import type {
   PredictionBucket,
   PredictionDto,
 } from '../../../../shared/contracts';
+import { Icon } from '../../components/ui/Icon';
 import type { AuthSession } from '../auth/authContextValue';
 import type { MyPredictionsState } from './usePredictions';
 import styles from './Predictions.module.css';
@@ -79,9 +80,14 @@ export function PredictionsPanel({
   return (
     <section className={styles.card} aria-labelledby={`${idPrefix}-heading`}>
       <div className={styles.cardHeader}>
-        <h2 id={`${idPrefix}-heading`} className={styles.cardTitle}>
-          Predict next over
-        </h2>
+        <div className={styles.titleGroup}>
+          <span className={styles.iconBox}>
+            <Icon name="target" size={16} />
+          </span>
+          <h2 id={`${idPrefix}-heading`} className={styles.cardTitle}>
+            Predict next over
+          </h2>
+        </div>
         {nextPredictable ? (
           <span className={styles.windowPill}>
             Inn {nextPredictable.innings} · Over {nextPredictable.over}
@@ -92,8 +98,8 @@ export function PredictionsPanel({
       </div>
 
       <p className={styles.subCopy}>
-        Exact bucket <strong>+10</strong> · Adjacent <strong>+3</strong> · Miss <strong>+0</strong>.
-        Closes on the first delivery (including wides or no-balls).
+        Correct bucket <strong>+10 pts</strong> · Adjacent <strong>+3 pts</strong> · Miss{' '}
+        <strong>0 pts</strong>. Locks automatically on the first delivery.
       </p>
 
       {!nextPredictable ? (

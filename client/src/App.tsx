@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthProvider } from './features/auth/AuthContext';
 import { useAuth } from './features/auth/authContextValue';
 import { AuthPanel } from './features/auth/AuthPanel';
+import { Button } from './components/ui/Button';
+import { Icon } from './components/ui/Icon';
+import { StatusBadge, type BadgeTone } from './components/ui/StatusBadge';
 import {
   MatchCentre,
   type MatchDiagnosticsSnapshot,
@@ -72,6 +75,38 @@ function AppShell({
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const applyUpdateRef = useRef<(() => void) | null>(null);
   const checkerRef = useRef<HealthChecker | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl || typeof document === 'undefined') {
+      return;
+    }
+
+    const publishHeight = () => {
+      const height = Math.ceil(headerEl.getBoundingClientRect().height);
+      if (height > 0) {
+        document.documentElement.style.setProperty('--kb-header-height', `${height}px`);
+      }
+    };
+
+    publishHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        publishHeight();
+      });
+      observer.observe(headerEl);
+    }
+    window.addEventListener('resize', publishHeight);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', publishHeight);
+      document.documentElement.style.removeProperty('--kb-header-height');
+    };
+  }, []);
 
   const handleRetry = useCallback(() => {
     void checkerRef.current?.check({ emitChecking: true });
@@ -118,64 +153,85 @@ function AppShell({
 
   const statusCopy = getStatusCopy(snapshot.state);
 
+  const feedStatus = matchDiag?.connectionStatus ?? 'connecting';
+  let headerBadgeTone: BadgeTone = 'neutral';
+  let headerBadgeLabel = 'Connecting';
+  if (!browserOnline || feedStatus === 'offline') {
+    headerBadgeTone = 'warning';
+    headerBadgeLabel = 'Offline';
+  } else if (feedStatus === 'reconnecting') {
+    headerBadgeTone = 'info';
+    headerBadgeLabel = 'Syncing';
+  } else if (feedStatus === 'live') {
+    headerBadgeTone = 'live';
+    headerBadgeLabel = 'Live';
+  } else if (feedStatus === 'unavailable') {
+    headerBadgeTone = 'danger';
+    headerBadgeLabel = 'Unavailable';
+  }
+
   return (
     <div className={styles.page}>
       <a className={styles.skipLink} href="#main-content">
         Skip to main content
       </a>
 
-      <header className={styles.header}>
-        <div className={styles.brandRow}>
-          <div className={styles.brand}>
-            <svg
-              className={styles.logoMark}
-              viewBox="0 0 40 40"
-              width="36"
-              height="36"
-              aria-hidden="true"
-              focusable="false"
-            >
-              <rect width="40" height="40" rx="10" fill="#13382b" />
-              <path d="M13 30V13M20 30V11M27 30V13" stroke="#e8dcc0" strokeWidth="2.4" strokeLinecap="round" />
-              <path d="M12 12.5H20M20 12.5H28" stroke="#f4f1e8" strokeWidth="2" strokeLinecap="round" />
-              <circle cx="29.5" cy="26.5" r="6.2" fill="#d44545" stroke="#0b1f18" strokeWidth="1.5" />
-              <path d="M25.6 22.8L33.2 30.2" stroke="#f7f4ec" strokeWidth="1.2" strokeDasharray="1.8 1.6" strokeLinecap="round" />
-            </svg>
-            <div>
-              <h1 className={styles.wordmark}>Krikbuzz Live</h1>
-              <p className={styles.edition}>Deccan Comets vs Coastal Strikers</p>
+      <header ref={headerRef} className={styles.header}>
+        <div className={styles.headerInner}>
+          <div className={styles.brandRow}>
+            <div className={styles.brand}>
+              <Icon name="brand" size={34} className={styles.logoMark} />
+              <div className={styles.brandCopy}>
+                <h1 className={styles.wordmark}>Krikbuzz Live</h1>
+                <p className={styles.edition}>Deccan Comets vs Coastal Strikers</p>
+              </div>
             </div>
           </div>
 
-          <InstallAppButton />
-        </div>
+          <div className={styles.headerRight}>
+            <StatusBadge tone={headerBadgeTone}>
+              <span
+                className={
+                  headerBadgeTone === 'live'
+                    ? `${styles.headerStatusDot} ${styles.headerStatusDotLive}`
+                    : styles.headerStatusDot
+                }
+                aria-hidden="true"
+              />
+              <span>{headerBadgeLabel}</span>
+            </StatusBadge>
 
-        <nav className={styles.nav} aria-label="Primary navigation">
-          <button
-            type="button"
-            className={styles.navButton}
-            aria-current={view === 'match' ? 'page' : undefined}
-            onClick={() => setView('match')}
-          >
-            Live Match
-          </button>
-          <button
-            type="button"
-            className={styles.navButton}
-            aria-current={view === 'account' ? 'page' : undefined}
-            onClick={() => setView('account')}
-          >
-            {session ? session.user.name.split(' ')[0] : 'Account'}
-          </button>
-          <button
-            type="button"
-            className={styles.navButton}
-            aria-current={view === 'status' ? 'page' : undefined}
-            onClick={() => setView('status')}
-          >
-            Diagnostics
-          </button>
-        </nav>
+            <InstallAppButton />
+
+            <nav className={styles.nav} aria-label="Primary navigation">
+              <button
+                type="button"
+                className={styles.navButton}
+                aria-current={view === 'match' ? 'page' : undefined}
+                onClick={() => setView('match')}
+              >
+                Live Match
+              </button>
+              <button
+                type="button"
+                className={styles.navButton}
+                aria-current={view === 'account' ? 'page' : undefined}
+                onClick={() => setView('account')}
+              >
+                <Icon name="user" size={14} />
+                <span>{session ? session.user.name.split(' ')[0] : 'Account'}</span>
+              </button>
+              <button
+                type="button"
+                className={`${styles.navButton} ${styles.navButtonSubtle}`}
+                aria-current={view === 'status' ? 'page' : undefined}
+                onClick={() => setView('status')}
+              >
+                Diagnostics
+              </button>
+            </nav>
+          </div>
+        </div>
       </header>
 
       <main id="main-content" className={styles.main}>
@@ -249,13 +305,9 @@ function AppShell({
 
             {snapshot.state === 'unavailable' && (
               <div className={styles.actions}>
-                <button
-                  type="button"
-                  className={styles.retryButton}
-                  onClick={handleRetry}
-                >
+                <Button variant="secondary" size="sm" onClick={handleRetry}>
                   Retry
-                </button>
+                </Button>
               </div>
             )}
           </section>
@@ -302,14 +354,13 @@ function AppShell({
 
           <section className={styles.notePanel} aria-labelledby="scope-heading">
             <h2 id="scope-heading" className={styles.noteHeading}>
-              Current Phase 09 scope
+              Application architecture scope
             </h2>
             <p className={styles.noteText}>
               Installable Progressive Web App with offline-ready application shell, bounded
-              IndexedDB scorecard persistence, offline/syncing/live indicators, ordered
-              missed-ball replay on reconnect, over predictions, moderated fan chat, AI ball
-              commentary, database-grounded Ask the Match assistant, authentication, and
-              PostgreSQL persistence.
+              IndexedDB scorecard persistence, ordered missed-ball replay on reconnect,
+              over predictions, AI-moderated fan chat, AI ball commentary, database-grounded
+              Ask the Match assistant, authentication, and PostgreSQL persistence.
             </p>
           </section>
         </div>

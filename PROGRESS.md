@@ -356,3 +356,16 @@ Public REST and WebSocket checks passed after migration startup was fixed. Railw
   3. **Browser smoke transition determinism (`scripts/phase09-pwa-smoke.mjs`):** Set offline and wait for `Saved offline` + IDB flush before capturing `beforeOfflineSnapshot`.
 - **Added tests:** 9 fake-indexeddb + Vitest fake-timer regression tests in `tests/unit/offlineScorecard.test.ts` (`96` unit/contract tests total); ran `npm run test:pwa` twice consecutively.
 - **Archive:** `Krikbuzz-Live-Phase09.2.zip`. See `docs/PHASE_09.md` and `docs/evidence/phase-09.md`.
+
+### 2026-12-22 · Phase 10 · UI/UX Refinement & Competition Polish · Status: locally verified (production deploy verification pending)
+
+- **Branch / base:** `feature/ui-ux-refinement` from `003f04b`. No commit, push, merge, or deploy.
+- **UI & design system additions:** `client/src/styles/{tokens,globals,motion}.css`, `client/src/components/ui/{Button,StatusBadge,Avatar,Skeleton,EmptyState,Icon,Ui.module}.*`, `client/src/features/match/{teamIdentity.ts,TeamEmblem.tsx,matchViewHelpers.ts}`, plus cohesive refinements across `App`, `MatchCentre`, `AskPanel` / `useAsk`, `PredictionsPanel`, `LeaderboardPanel`, `ChatPanel`, `AuthPanel`, `OfflineBanner`, `InstallAppButton`, `UpdateAvailable`, `commentaryStore` / `useCommentary`, `manifest.webmanifest`, `index.html`, and regenerated PNG icons (`192`, `512`, `maskable-512`, `apple-touch-icon`).
+- **Verification results:** `typecheck` (`0`), `lint` (`0`), `npm test -- --run` (`0`, `11` files / `101` tests), `test:integration` (`0`, `8` files / `32` tests), `build` (`0`), `smoke` (`0`), `test:pwa` × 2 consecutively (`0`, both runs passed Scenarios A–F incl. 131 & 132 replayed balls, `navigations=1`, `openWebSockets=1`), `test:ui` (`0`, all 8 viewports `320px`–`1440px` zero overflow + mobile bottom-nav clearance + reduced-motion + interactive flows + before/after visual screenshots), `test:ws-load -- --clients 50 --balls 30` (`0`, `1500/1500`, `p95=71ms`, `max=85ms`, `50/50` AI isolation).
+- **Archives:** `Krikbuzz-Live-Phase10.zip` and `Krikbuzz-Live-Phase10-Screenshots.zip`. See `docs/PHASE_10.md` and `docs/evidence/phase-10.md`.
+
+### 2026-12-22 · Phase 10.1 · Mobile Navigation Positioning Fix · Status: locally verified (awaiting deploy)
+
+- **Fix applied:** Measured sticky `<header>` height dynamically via `ResizeObserver` in `App.tsx` (`--kb-header-height` with cleanup on unmount), set `scroll-padding-top: calc(var(--kb-header-height, 128px) + 12px)` and `scroll-behavior: auto` in `globals.css`, and removed hardcoded `84px` `scroll-margin-top` rules from `MatchCentre.module.css`.
+- **Extended regression:** `scripts/phase10-ui-smoke.mjs` clicks all 5 bottom navigation destinations (`Predict`, `Ask AI`, `Chat`, `Ranks`, `Live`) across `320×640`, `360×800`, `390×844`, `430×932`, and `768×1024` including live ticks, verifying bounding rectangles, zero overflow, and single WebSocket connection.
+- **Archive:** `Krikbuzz-Live-Phase10.1.zip`. See `docs/PHASE_10.md` and `docs/evidence/phase-10.md`.

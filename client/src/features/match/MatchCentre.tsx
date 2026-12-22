@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ChatMessageDto,
   CommentaryEventDto,
   LeaderboardEventDto,
 } from '../../../../shared/contracts';
+import { MAX_LEGAL_BALLS_PER_INNINGS } from '../../../../shared/cricket';
+import { Avatar } from '../../components/ui/Avatar';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { Icon } from '../../components/ui/Icon';
 import { AskPanel } from '../ask/AskPanel';
 import { useAsk } from '../ask/useAsk';
 import { useAuth } from '../auth/authContextValue';
@@ -19,6 +23,14 @@ import {
   selectCurrentOverEntries,
   type MatchConnectionStatus,
 } from './matchStore';
+import {
+  computeChasingMetrics,
+  filterDeliveries,
+  getGranularDeliveryTone,
+  resolveCommentaryBadge,
+  type DeliveryFilter,
+} from './matchViewHelpers';
+import { TeamEmblem } from './TeamEmblem';
 import { useMatchFeed } from './useMatchFeed';
 import styles from './MatchCentre.module.css';
 
@@ -58,6 +70,7 @@ export function MatchCentre({
   onDiagnosticsChange?: (diag: MatchDiagnosticsSnapshot) => void;
 }) {
   const { session, clearSession, requestSignInFromMatch } = useAuth();
+  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilter>('all');
 
   const onLeaderboardEventRef = useRef<(event: LeaderboardEventDto) => void>(() => {});
   const onChatEventRef = useRef<(message: ChatMessageDto) => void>(() => {});
@@ -142,8 +155,17 @@ export function MatchCentre({
   const statusInfo = STATUS_META[connectionStatus];
   const currentOver = selectCurrentOverEntries(entries, match, displayScore);
   const reverseFeed = [...entries].reverse();
+  const filteredFeed = filterDeliveries(
+    reverseFeed.map((entry) => entry.ball),
+    deliveryFilter,
+  );
+  const filteredSet =
+    deliveryFilter === 'all' ? null : new Set(filteredFeed.map((ball) => ball.seq));
+  const displayedEntries =
+    filteredSet === null
+      ? reverseFeed
+      : reverseFeed.filter((entry) => filteredSet.has(entry.ball.seq));
 
-  // Prefer authoritative live match summary nextPredictable; fall back to private /me snapshot.
   const nextPredictable =
     match !== null
       ? match.nextPredictable
@@ -196,10 +218,21 @@ export function MatchCentre({
     nextPredictable,
   ]);
 
-  const runsNeeded =
-    match && match.target !== null && displayScore
-      ? Math.max(0, match.target - displayScore.runs)
+  const chasingMetrics = match ? computeChasingMetrics(match) : null;
+  const remainingBallsInInnings =
+    match && displayScore && !match.inningsComplete && !match.matchComplete
+      ? Math.max(0, MAX_LEGAL_BALLS_PER_INNINGS - displayScore.legalBalls)
       : null;
+
+  const latestEntry = entries.length > 0 ? entries[entries.length - 1] ?? null : null;
+  const latestTone = latestEntry ? getGranularDeliveryTone(latestEntry.ball) : null;
+  const shouldAnimateLatest =
+    Boolean(latestEntry?.animateLive) && connectionStatus === 'live' && !isOfflineSnapshot;
+  const liveScoreHeaderTone =
+    shouldAnimateLatest && (latestTone === 'four' || latestTone === 'six' || latestTone === 'wicket')
+      ? latestTone
+      : undefined;
+  const latestBallDesc = latestEntry ? describeBallFactual(latestEntry.ball) : null;
 
   return (
     <div className={styles.wrapper}>
@@ -207,10 +240,21 @@ export function MatchCentre({
         {state.announcement}
       </div>
 
-      {/* Sticky broadcast scoreboard header (fan-facing; technical sequence ids live in Diagnostics) */}
-      <section className={styles.scoreHeader} aria-label="Match scoreboard">
+      <section
+        id="scoreboard-section"
+        className={styles.scoreHeader}
+        data-live-tone={liveScoreHeaderTone}
+        aria-label="Match scoreboard"
+      >
         <div className={styles.scoreTopRow}>
-          <span className={styles.simLabel}>{headerContextLabel}</span>
+          <div className={styles.scoreTopLeft}>
+            <span className={styles.simLabel}>{headerContextLabel}</span>
+            {match && (
+              <span className={styles.inningsTag}>
+                {match.innings === 1 ? '1st Innings' : '2nd Innings'}
+              </span>
+            )}
+          </div>
           <span className={styles.connPill} data-tone={statusInfo.tone}>
             <span className={styles.connDot} aria-hidden="true" />
             {statusInfo.label}
@@ -219,38 +263,94 @@ export function MatchCentre({
 
         {match && displayScore ? (
           <>
-            <div className={styles.matchMetaRow}>
-              <p className={styles.battingTeam}>{match.battingTeam}</p>
-              <span className={styles.inningsTag}>
-                {match.innings === 1 ? '1st Innings' : '2nd Innings'}
-              </span>
-            </div>
-            <p className={styles.versusLine}>vs {match.bowlingTeam}</p>
-
-            <div className={styles.scoreMainRow}>
-              <div className={styles.scorePrimary}>
-                <span className={styles.runsWickets}>
-                  {displayScore.runs}/{displayScore.wickets}
-                </span>
-                <span className={styles.overs}>({displayScore.overs} ov)</span>
+            <div className={styles.scoreHeroGrid}>
+              <div className={styles.teamIdentityBlock}>
+                <div className={styles.battingRow}>
+                  <TeamEmblem teamName={match.battingTeam} size={40} />
+                  <div className={styles.teamTitleStack}>
+                    <div className={styles.battingBadgeRow}>
+                      <p className={styles.battingTeam}>{match.battingTeam}</p>
+                      <span className={styles.roleChipBatting}>Batting</span>
+                    </div>
+                    <div className={styles.bowlingRow}>
+                      <TeamEmblem teamName={match.bowlingTeam} size={20} />
+                      <span>vs {match.bowlingTeam} (Bowling)</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <div className={styles.rateBlock}>
-                <span className={styles.rateLabel}>CRR</span>
-                <span className={styles.rateValue}>{displayScore.runRate.toFixed(2)}</span>
+
+              <div className={styles.scoreFiguresBlock}>
+                <div
+                  key={shouldAnimateLatest && latestEntry ? `score-${latestEntry.ball.seq}` : 'score-static'}
+                  className={
+                    shouldAnimateLatest
+                      ? `${styles.scorePrimary} ${styles.scorePrimaryAnimated}`
+                      : styles.scorePrimary
+                  }
+                >
+                  <span className={styles.runsWickets}>
+                    {displayScore.runs}/{displayScore.wickets}
+                  </span>
+                  <span className={styles.overs}>({displayScore.overs} ov)</span>
+                </div>
+
+                <div className={styles.metricsStrip}>
+                  <div className={styles.metricCard}>
+                    <span className={styles.metricLabel}>CRR</span>
+                    <span className={styles.metricValue}>{displayScore.runRate.toFixed(2)}</span>
+                  </div>
+                  {chasingMetrics?.requiredRunRate && (
+                    <div className={styles.metricCard}>
+                      <span className={styles.metricLabel}>RRR</span>
+                      <span className={styles.metricValue}>{chasingMetrics.requiredRunRate}</span>
+                    </div>
+                  )}
+                  {remainingBallsInInnings !== null && (
+                    <div className={styles.metricCard}>
+                      <span className={styles.metricLabel}>Balls left</span>
+                      <span className={styles.metricValue}>{remainingBallsInInnings}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className={styles.chipRow}>
-              {match.target !== null && (
-                <span className={styles.targetChip}>
-                  Target {match.target}
-                  {runsNeeded !== null && !match.matchComplete ? ` · Need ${runsNeeded}` : ''}
-                </span>
-              )}
-              {match.freeHit && !match.inningsComplete && (
-                <span className={styles.freeHitChip}>Free hit</span>
-              )}
-            </div>
+            {(match.target !== null || match.freeHit || latestEntry) && (
+              <div className={styles.scoreFooterRow}>
+                <div className={styles.chipRow}>
+                  {chasingMetrics && (
+                    <span className={styles.targetChip}>
+                      Target {chasingMetrics.target}
+                      {!match.matchComplete ? ` · Need ${chasingMetrics.runsNeeded}` : ''}
+                    </span>
+                  )}
+                  {match.freeHit && !match.inningsComplete && (
+                    <span className={styles.freeHitChip}>Free hit</span>
+                  )}
+                </div>
+
+                {latestEntry && latestBallDesc && latestTone && (
+                  <div className={styles.lastBallBar}>
+                    <span>Last ball</span>
+                    <span
+                      key={shouldAnimateLatest ? `pill-${latestEntry.ball.seq}` : 'pill-static'}
+                      className={
+                        shouldAnimateLatest
+                          ? `${styles.lastBallPill} ${styles.lastBallPillAnimated}`
+                          : styles.lastBallPill
+                      }
+                      data-tone={latestTone}
+                    >
+                      {latestBallDesc.badge}
+                    </span>
+                    <span>
+                      {latestBallDesc.headline} ({latestBallDesc.legalLabel})
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {match.matchComplete && match.lastResult && (
               <p className={styles.resultBanner}>
@@ -266,9 +366,11 @@ export function MatchCentre({
           </>
         ) : (connectionStatus === 'offline' || connectionStatus === 'unavailable') &&
           offlineRestoreChecked ? (
-          <p className={styles.emptyText}>
-            No saved match score yet. Connect to load live updates.
-          </p>
+          <EmptyState
+            icon="offline"
+            title="No saved scorecard"
+            description="No saved match score yet. Connect to load live updates."
+          />
         ) : (
           <div className={styles.skeletonBlock} aria-label="Loading match score">
             <div className={styles.skeletonLineWide} />
@@ -294,7 +396,7 @@ export function MatchCentre({
       )}
 
       {connectionStatus === 'stale' && (
-        <div className={styles.warnBanner}>
+        <div className={styles.warnBanner} role="status">
           No new delivery received for over 10 seconds. Checking feed health…
         </div>
       )}
@@ -308,7 +410,6 @@ export function MatchCentre({
         onRetry={retry}
       />
 
-      {/* Responsive layout: single column on phones (predictions below over), two columns on desktop */}
       <div className={styles.dashboardGrid}>
         {match && (
           <section className={`${styles.card} ${styles.areaCrease}`} aria-labelledby="crease-heading">
@@ -322,24 +423,49 @@ export function MatchCentre({
             </div>
 
             {match.inningsComplete ? (
-              <p className={styles.emptyText}>
-                {match.matchComplete
-                  ? 'Match completed. New opening pair takes the crease on the next delivery.'
-                  : 'Innings break. Chasing openers take the crease on the next delivery.'}
-              </p>
+              <EmptyState
+                icon="cricketBall"
+                title={match.matchComplete ? 'Match complete' : 'Innings break'}
+                description={
+                  match.matchComplete
+                    ? 'New opening pair takes the crease on the next delivery.'
+                    : 'Chasing openers take the crease on the next delivery.'
+                }
+              />
             ) : (
               <div className={styles.creaseGrid}>
-                <div className={styles.playerSlot}>
-                  <span className={styles.playerRole}>Striker *</span>
-                  <span className={styles.playerName}>{match.striker?.name ?? '—'}</span>
+                <div className={`${styles.playerSlot} ${styles.playerSlotStriker}`}>
+                  <div className={styles.playerSlotTop}>
+                    <span className={styles.playerRole}>Striker</span>
+                    <span className={styles.strikerBadge} aria-label="On strike">
+                      * On strike
+                    </span>
+                  </div>
+                  <div className={styles.playerIdentity}>
+                    <Avatar name={match.striker?.name ?? 'Striker'} size="sm" tone="emerald" />
+                    <span className={styles.playerName}>{match.striker?.name ?? '—'}</span>
+                  </div>
                 </div>
+
                 <div className={styles.playerSlot}>
-                  <span className={styles.playerRole}>Non-striker</span>
-                  <span className={styles.playerName}>{match.nonStriker?.name ?? '—'}</span>
+                  <div className={styles.playerSlotTop}>
+                    <span className={styles.playerRole}>Non-striker</span>
+                  </div>
+                  <div className={styles.playerIdentity}>
+                    <Avatar name={match.nonStriker?.name ?? 'Non-striker'} size="sm" tone="slate" />
+                    <span className={styles.playerName}>{match.nonStriker?.name ?? '—'}</span>
+                  </div>
                 </div>
+
                 <div className={styles.playerSlot}>
-                  <span className={styles.playerRole}>Bowler</span>
-                  <span className={styles.playerName}>{match.bowler?.name ?? '—'}</span>
+                  <div className={styles.playerSlotTop}>
+                    <span className={styles.playerRole}>Bowler</span>
+                    <span className={styles.bowlerBadge}>Bowling</span>
+                  </div>
+                  <div className={styles.playerIdentity}>
+                    <Avatar name={match.bowler?.name ?? 'Bowler'} size="sm" tone="cyan" />
+                    <span className={styles.playerName}>{match.bowler?.name ?? '—'}</span>
+                  </div>
                 </div>
               </div>
             )}
@@ -351,7 +477,7 @@ export function MatchCentre({
             <h2 id="over-heading" className={styles.cardTitle}>
               Over {currentOver.overNumber}
             </h2>
-            <span className={styles.cardSub}>Extras retained</span>
+            <span className={styles.cardSub}>Extras preserved separately</span>
           </div>
 
           <div
@@ -361,14 +487,16 @@ export function MatchCentre({
           >
             {currentOver.entries.map((entry) => {
               const desc = describeBallFactual(entry.ball);
+              const tone = getGranularDeliveryTone(entry.ball);
               return (
                 <span
                   key={entry.ball.seq}
                   role="listitem"
                   className={styles.overBall}
-                  data-tone={desc.tone}
+                  data-tone={tone}
                   data-animate={entry.animateLive ? 'true' : 'false'}
                   title={desc.headline}
+                  aria-label={`Over ${entry.ball.over}, ball ${desc.legalLabel}: ${desc.headline}`}
                 >
                   {desc.badge}
                 </span>
@@ -384,60 +512,25 @@ export function MatchCentre({
           </div>
         </section>
 
-        <nav className={styles.mobileJumpBar} aria-label="Match sections">
-          <a className={styles.jumpPill} href="#ask-panel">
-            Ask AI
-          </a>
-          <a className={styles.jumpPill} href="#chat-panel">
-            Chat
-          </a>
-          <a className={styles.jumpPill} href="#predict-panel">
-            Predict
-          </a>
-          <a className={styles.jumpPill} href="#feed-panel">
-            Balls
-          </a>
-        </nav>
-
         <div className={styles.areaSide}>
-          <AskPanel
-            id="ask-panel"
-            question={ask.question}
-            lastQuestion={ask.lastQuestion}
-            answer={ask.answer}
-            loading={ask.loading}
-            error={ask.error}
-            cooldownSeconds={ask.cooldownSeconds}
-            connectionStatus={connectionStatus}
-            onQuestionChange={ask.setQuestion}
-            onAsk={ask.ask}
-            onRetry={ask.retry}
-          />
+          <div className={styles.sideAnchor} id="ask-section">
+            <AskPanel
+              id="ask-panel"
+              question={ask.question}
+              lastQuestion={ask.lastQuestion}
+              answer={ask.answer}
+              history={ask.history}
+              loading={ask.loading}
+              error={ask.error}
+              cooldownSeconds={ask.cooldownSeconds}
+              connectionStatus={connectionStatus}
+              onQuestionChange={ask.setQuestion}
+              onAsk={ask.ask}
+              onRetry={ask.retry}
+            />
+          </div>
 
-          <ChatPanel
-            id="chat-panel"
-            session={session}
-            isConnectionReady={isConnectionReady}
-            messages={chat.messages}
-            hasMore={chat.hasMore}
-            loading={chat.loading}
-            loadingOlder={chat.loadingOlder}
-            loadError={chat.loadError}
-            sending={chat.sending}
-            feedback={chat.feedback}
-            cooldownSeconds={chat.cooldownSeconds}
-            announcement={chat.announcement}
-            draft={chat.draft}
-            onDraftChange={chat.setDraft}
-            onSend={chat.sendMessage}
-            onLoadOlder={chat.loadOlder}
-            onRetryLoad={() => {
-              void chat.refreshLatestHistory();
-            }}
-            onSignInRequested={requestSignInFromMatch}
-          />
-
-          <div id="predict-panel">
+          <div className={styles.sideAnchor} id="predict-panel">
             <PredictionsPanel
               session={session}
               nextPredictable={nextPredictable}
@@ -453,13 +546,40 @@ export function MatchCentre({
             />
           </div>
 
-          <LeaderboardPanel
-            boardState={predictions.boardState}
-            currentUserId={session?.user.id ?? null}
-            onRetry={() => {
-              void predictions.refreshLeaderboard();
-            }}
-          />
+          <div className={styles.sideAnchor} id="leaderboard-panel">
+            <LeaderboardPanel
+              boardState={predictions.boardState}
+              currentUserId={session?.user.id ?? null}
+              onRetry={() => {
+                void predictions.refreshLeaderboard();
+              }}
+            />
+          </div>
+
+          <div className={styles.sideAnchor} id="chat-section">
+            <ChatPanel
+              id="chat-panel"
+              session={session}
+              isConnectionReady={isConnectionReady}
+              messages={chat.messages}
+              hasMore={chat.hasMore}
+              loading={chat.loading}
+              loadingOlder={chat.loadingOlder}
+              loadError={chat.loadError}
+              sending={chat.sending}
+              feedback={chat.feedback}
+              cooldownSeconds={chat.cooldownSeconds}
+              announcement={chat.announcement}
+              draft={chat.draft}
+              onDraftChange={chat.setDraft}
+              onSend={chat.sendMessage}
+              onLoadOlder={chat.loadOlder}
+              onRetryLoad={() => {
+                void chat.refreshLatestHistory();
+              }}
+              onSignInRequested={requestSignInFromMatch}
+            />
+          </div>
         </div>
 
         <section
@@ -467,41 +587,97 @@ export function MatchCentre({
           className={`${styles.card} ${styles.areaFeed}`}
           aria-labelledby="feed-heading"
         >
-          <div className={styles.cardHeader}>
-            <h2 id="feed-heading" className={styles.cardTitle}>
-              Recent deliveries
-            </h2>
-            <span className={styles.cardSub}>
-              {reverseFeed.length > 0
-                ? `${reverseFeed.length} shown`
-                : connectionStatus === 'offline'
-                  ? 'Offline'
-                  : 'Live stream'}
-            </span>
+          <div className={styles.feedHeaderControls}>
+            <div>
+              <h2 id="feed-heading" className={styles.cardTitle}>
+                Recent deliveries
+              </h2>
+              <p className={styles.filterNote}>
+                {reverseFeed.length > 0
+                  ? `Showing ${displayedEntries.length} of ${reverseFeed.length} loaded balls`
+                  : connectionStatus === 'offline'
+                    ? 'Offline snapshot'
+                    : 'Waiting for delivery stream'}
+              </p>
+            </div>
+
+            {reverseFeed.length > 0 && (
+              <div className={styles.filterGroup} role="group" aria-label="Filter loaded deliveries">
+                <button
+                  type="button"
+                  className={styles.filterButton}
+                  aria-pressed={deliveryFilter === 'all'}
+                  onClick={() => setDeliveryFilter('all')}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className={styles.filterButton}
+                  aria-pressed={deliveryFilter === 'boundaries'}
+                  onClick={() => setDeliveryFilter('boundaries')}
+                >
+                  Boundaries
+                </button>
+                <button
+                  type="button"
+                  className={styles.filterButton}
+                  aria-pressed={deliveryFilter === 'wickets'}
+                  onClick={() => setDeliveryFilter('wickets')}
+                >
+                  Wickets
+                </button>
+              </div>
+            )}
           </div>
 
           {reverseFeed.length === 0 ? (
-            <p className={styles.emptyText}>
-              {connectionStatus === 'loading'
-                ? 'Loading delivery history…'
-                : connectionStatus === 'offline'
-                  ? 'Offline — connect to the internet to load live deliveries.'
-                  : 'No balls bowled yet. First delivery arrives automatically.'}
-            </p>
+            <EmptyState
+              icon="cricketBall"
+              title="Waiting for deliveries"
+              description={
+                connectionStatus === 'loading'
+                  ? 'Loading delivery history…'
+                  : connectionStatus === 'offline'
+                    ? 'Offline — connect to the internet to load live deliveries.'
+                    : 'No balls bowled yet. First delivery arrives automatically.'
+              }
+            />
+          ) : displayedEntries.length === 0 ? (
+            <EmptyState
+              icon="cricketBall"
+              title="No matching balls in loaded window"
+              description="No boundaries or wickets in the currently loaded recent deliveries."
+              action={
+                <button
+                  type="button"
+                  className={styles.filterButton}
+                  onClick={() => setDeliveryFilter('all')}
+                >
+                  Show all loaded deliveries
+                </button>
+              }
+            />
           ) : (
             <ol className={styles.feedList}>
-              {reverseFeed.map((entry) => {
+              {displayedEntries.map((entry, idx) => {
                 const { ball } = entry;
                 const desc = describeBallFactual(ball);
+                const tone = getGranularDeliveryTone(ball);
+                const line = commentary.linesBySeq[ball.seq];
+                const commStatus = commentary.statusBySeq[ball.seq];
+                const commBadge = resolveCommentaryBadge(commentary.metaBySeq[ball.seq]);
+
                 return (
                   <li
                     key={`${ball.matchId}-${ball.seq}`}
                     className={styles.feedItem}
-                    data-tone={desc.tone}
+                    data-tone={tone}
+                    data-latest={deliveryFilter === 'all' && idx === 0 ? 'true' : 'false'}
                     data-animate={entry.animateLive ? 'true' : 'false'}
                   >
                     <div className={styles.feedBadgeCol}>
-                      <span className={styles.feedBallBadge} data-tone={desc.tone}>
+                      <span className={styles.feedBallBadge} data-tone={tone}>
                         {desc.badge}
                       </span>
                       <span className={styles.feedOverLabel}>{desc.legalLabel}</span>
@@ -515,15 +691,24 @@ export function MatchCentre({
                         </span>
                       </div>
                       <p className={styles.feedMeta}>{desc.meta}</p>
-                      {commentary.linesBySeq[ball.seq] ? (
+                      {line ? (
                         <p className={styles.commentaryLine}>
-                          <span className={styles.commentaryBadge}>AI</span>{' '}
-                          {commentary.linesBySeq[ball.seq]}
+                          <span
+                            className={
+                              commBadge.isAiFresh
+                                ? styles.commentaryBadge
+                                : `${styles.commentaryBadge} ${styles.commentaryBadgeNeutral}`
+                            }
+                          >
+                            {commBadge.isAiFresh && <Icon name="sparkle" size={11} />}
+                            <span>{commBadge.label}</span>
+                          </span>
+                          {line}
                         </p>
-                      ) : commentary.statusBySeq[ball.seq] === 'failed' ? (
-                        <p className={styles.commentaryPending}>AI commentary unavailable</p>
+                      ) : commStatus === 'failed' ? (
+                        <p className={styles.commentaryPending}>Match commentary unavailable</p>
                       ) : (
-                        <p className={styles.commentaryPending}>No commentary available yet</p>
+                        <p className={styles.commentaryPending}>Commentary pending…</p>
                       )}
                       <div className={styles.feedTagsRow}>
                         <span className={styles.feedTag}>
@@ -544,6 +729,29 @@ export function MatchCentre({
           )}
         </section>
       </div>
+
+      <nav className={styles.mobileNav} aria-label="Match sections">
+        <a className={styles.mobileNavLink} href="#scoreboard-section">
+          <Icon name="live" size={16} />
+          <span>Live</span>
+        </a>
+        <a className={styles.mobileNavLink} href="#predict-panel">
+          <Icon name="target" size={16} />
+          <span>Predict</span>
+        </a>
+        <a className={styles.mobileNavLink} href="#ask-panel">
+          <Icon name="sparkle" size={16} />
+          <span>Ask AI</span>
+        </a>
+        <a className={styles.mobileNavLink} href="#chat-panel">
+          <Icon name="chat" size={16} />
+          <span>Chat</span>
+        </a>
+        <a className={styles.mobileNavLink} href="#leaderboard-panel">
+          <Icon name="trophy" size={16} />
+          <span>Ranks</span>
+        </a>
+      </nav>
     </div>
   );
 }

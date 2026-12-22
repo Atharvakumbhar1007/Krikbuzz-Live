@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { postAskQuestion } from './askClient';
 
+const MAX_IN_MEMORY_ASK_HISTORY = 4;
+
+export interface AskTurn {
+  id: string;
+  question: string;
+  answer: string;
+}
+
 export function useAsk(matchId = 'demo') {
   const [question, setQuestion] = useState('');
   const [lastQuestion, setLastQuestion] = useState<string | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [history, setHistory] = useState<readonly AskTurn[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
@@ -74,6 +83,14 @@ export function useAsk(matchId = 'demo') {
 
       if (result.ok) {
         setAnswer(result.data.answer);
+        setHistory((prev) => {
+          const nextTurn: AskTurn = {
+            id: `${Date.now()}-${prev.length}`,
+            question: trimmed,
+            answer: result.data.answer,
+          };
+          return [nextTurn, ...prev].slice(0, MAX_IN_MEMORY_ASK_HISTORY);
+        });
         setError(null);
         return;
       }
@@ -101,6 +118,7 @@ export function useAsk(matchId = 'demo') {
     setQuestion,
     lastQuestion,
     answer,
+    history,
     loading,
     error,
     cooldownSeconds,

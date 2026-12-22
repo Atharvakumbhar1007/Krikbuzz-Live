@@ -3,6 +3,8 @@ import {
   loginRequestSchema,
   signupRequestSchema,
 } from '../../../../shared/contracts';
+import { Avatar } from '../../components/ui/Avatar';
+import { Icon } from '../../components/ui/Icon';
 import { loginRequest, logoutRequest, signupRequest } from './authClient';
 import { useAuth } from './authContextValue';
 import styles from './AuthPanel.module.css';
@@ -50,6 +52,7 @@ export function AuthPanel({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>(
@@ -80,6 +83,7 @@ export function AuthPanel({
       return;
     }
     setMode(nextMode);
+    setShowPassword(false);
     setFieldErrors({});
     setServerError(null);
     setStatusMessage(
@@ -160,6 +164,7 @@ export function AuthPanel({
 
       // Clear password field from component state after authentication succeeds.
       setPassword('');
+      setShowPassword(false);
       setRevocationError(null);
       setSession({
         token: result.data.token,
@@ -204,6 +209,7 @@ export function AuthPanel({
       if (result.ok) {
         clearSession();
         setPassword('');
+        setShowPassword(false);
         setServerError(null);
         setStatusMessage('Signed out. Your session has been revoked.');
         return;
@@ -212,6 +218,7 @@ export function AuthPanel({
       if (result.status === 401) {
         clearSession();
         setPassword('');
+        setShowPassword(false);
         setServerError('Your session expired or was already revoked. Sign in again.');
         setStatusMessage('Session cleared because credentials are no longer valid.');
         return;
@@ -248,9 +255,12 @@ export function AuthPanel({
   return (
     <section className={styles.panel} aria-labelledby={`${idPrefix}-heading`}>
       <div className={styles.headerRow}>
-        <h2 id={`${idPrefix}-heading`} className={styles.heading}>
-          Account
-        </h2>
+        <div className={styles.brandGroup}>
+          <Icon name="brand" size={28} />
+          <h2 id={`${idPrefix}-heading`} className={styles.heading}>
+            Account
+          </h2>
+        </div>
         <span className={styles.scopePill}>In-memory session</span>
       </div>
 
@@ -267,9 +277,12 @@ export function AuthPanel({
       {session ? (
         <div className={styles.signedInCard}>
           <div className={styles.identityHeader}>
-            <div>
-              <p className={styles.identityName}>{session.user.name}</p>
-              <p className={styles.identityEmail}>{session.user.email}</p>
+            <div className={styles.identityUser}>
+              <Avatar name={session.user.name} size="lg" tone="emerald" />
+              <div>
+                <p className={styles.identityName}>{session.user.name}</p>
+                <p className={styles.identityEmail}>{session.user.email}</p>
+              </div>
             </div>
             <span className={styles.roleBadge} data-role={session.user.role}>
               {session.user.role}
@@ -398,19 +411,30 @@ export function AuthPanel({
               <label htmlFor={passwordInputId} className={styles.label}>
                 Password
               </label>
-              <input
-                id={passwordInputId}
-                name="password"
-                type="password"
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                maxLength={128}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                aria-invalid={fieldErrors.password ? true : undefined}
-                aria-describedby={fieldErrors.password ? passwordErrorId : undefined}
-                className={styles.input}
-                required
-              />
+              <div className={styles.passwordWrap}>
+                <input
+                  id={passwordInputId}
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  maxLength={128}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  aria-invalid={fieldErrors.password ? true : undefined}
+                  aria-describedby={fieldErrors.password ? passwordErrorId : undefined}
+                  className={`${styles.input} ${styles.passwordInput}`}
+                  required
+                />
+                <button
+                  type="button"
+                  className={styles.togglePassword}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((prev) => !prev)}
+                >
+                  <Icon name={showPassword ? 'eyeOff' : 'eye'} size={16} />
+                </button>
+              </div>
               {mode === 'signup' && !fieldErrors.password && (
                 <p className={styles.hint}>Use 8 to 128 characters. Spaces are preserved.</p>
               )}

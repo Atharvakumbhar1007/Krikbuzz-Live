@@ -7,6 +7,10 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { ChatMessageDto } from '../../../../shared/contracts';
+import { Avatar } from '../../components/ui/Avatar';
+import { EmptyState } from '../../components/ui/EmptyState';
+import { Icon } from '../../components/ui/Icon';
+import { Skeleton } from '../../components/ui/Skeleton';
 import type { AuthSession } from '../auth/authContextValue';
 import { countUnicodeCodePoints, MAX_CHAT_CODE_POINTS } from './chatStore';
 import type { ChatFeedbackState } from './useChat';
@@ -91,7 +95,6 @@ export function ChatPanel({
     }
   }
 
-  // Smart scroll: never force-scroll a reader inspecting older messages.
   useEffect(() => {
     const newest = messages[messages.length - 1];
     if (!newest) {
@@ -144,7 +147,6 @@ export function ChatPanel({
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey) {
-      // Respect active IME composition (e.g. Hindi / Devanagari keyboards).
       if (event.nativeEvent.isComposing) {
         return;
       }
@@ -156,9 +158,14 @@ export function ChatPanel({
   return (
     <section id={id} className={styles.card} aria-labelledby={headingId}>
       <div className={styles.cardHeader}>
-        <h2 id={headingId} className={styles.cardTitle}>
-          Fan chat
-        </h2>
+        <div className={styles.titleGroup}>
+          <span className={styles.iconBox}>
+            <Icon name="chat" size={16} />
+          </span>
+          <h2 id={headingId} className={styles.cardTitle}>
+            Fan chat
+          </h2>
+        </div>
         <span className={styles.scopePill}>Moderated</span>
       </div>
 
@@ -189,7 +196,10 @@ export function ChatPanel({
           )}
 
           {loading && messages.length === 0 ? (
-            <p className={styles.emptyText}>Loading chat…</p>
+            <div style={{ display: 'grid', gap: '8px' }} aria-label="Loading chat">
+              <Skeleton height="44px" />
+              <Skeleton height="44px" />
+            </div>
           ) : loadError && messages.length === 0 ? (
             <div className={styles.inlineError}>
               <p className={styles.warnText}>{loadError}</p>
@@ -198,9 +208,11 @@ export function ChatPanel({
               </button>
             </div>
           ) : messages.length === 0 ? (
-            <p className={styles.emptyText}>
-              No messages yet. Share a friendly take on the match once signed in.
-            </p>
+            <EmptyState
+              icon="chat"
+              title="Quiet stands so far"
+              description="No messages yet. Share a friendly take on the match once signed in."
+            />
           ) : (
             <ul className={styles.messageList}>
               {messages.map((msg) => {
@@ -211,16 +223,23 @@ export function ChatPanel({
                     className={styles.messageItem}
                     data-self={isSelf ? 'true' : 'false'}
                   >
-                    <div className={styles.messageMeta}>
-                      <span className={styles.authorName}>
-                        {msg.name}
-                        {isSelf && <span className={styles.youChip}>You</span>}
-                      </span>
-                      <span className={styles.messageTime}>
-                        Cyc {msg.cycle} · {formatMessageTime(msg.createdAt)}
-                      </span>
+                    <Avatar
+                      name={msg.name}
+                      size="sm"
+                      tone={isSelf ? 'emerald' : undefined}
+                    />
+                    <div className={styles.messageBody}>
+                      <div className={styles.messageMeta}>
+                        <span className={styles.authorName}>
+                          {msg.name}
+                          {isSelf && <span className={styles.youChip}>You</span>}
+                        </span>
+                        <span className={styles.messageTime}>
+                          Cyc {msg.cycle} · {formatMessageTime(msg.createdAt)}
+                        </span>
+                      </div>
+                      <p className={styles.messageText}>{msg.text}</p>
                     </div>
-                    <p className={styles.messageText}>{msg.text}</p>
                   </li>
                 );
               })}
@@ -286,11 +305,14 @@ export function ChatPanel({
               {codePointCount}/{MAX_CHAT_CODE_POINTS} · Enter sends, Shift+Enter newline
             </span>
             <button type="submit" className={styles.sendButton} disabled={!canSend}>
-              {cooldownSeconds > 0
-                ? `Wait ${cooldownSeconds}s`
-                : sending
-                  ? 'Sending…'
-                  : 'Send'}
+              <Icon name="send" size={14} />
+              <span>
+                {cooldownSeconds > 0
+                  ? `Wait ${cooldownSeconds}s`
+                  : sending
+                    ? 'Sending…'
+                    : 'Send'}
+              </span>
             </button>
           </div>
         </form>

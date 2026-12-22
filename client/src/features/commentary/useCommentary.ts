@@ -4,18 +4,22 @@ import {
   type CommentaryEventDto,
 } from '../../../../shared/contracts';
 import {
+  extractCommentaryMeta,
   extractCommentaryStatuses,
   extractCompletedLines,
+  mergeCommentaryMeta,
   mergeCommentaryPatches,
   mergeCommentaryStatuses,
   toCommentaryPatch,
   type CommentaryMap,
+  type CommentaryMetaMap,
   type CommentaryStatusMap,
 } from './commentaryStore';
 
 export function useCommentary(matchId = 'demo') {
   const [linesBySeq, setLinesBySeq] = useState<CommentaryMap>({});
   const [statusBySeq, setStatusBySeq] = useState<CommentaryStatusMap>({});
+  const [metaBySeq, setMetaBySeq] = useState<CommentaryMetaMap>({});
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
 
@@ -49,11 +53,15 @@ export function useCommentary(matchId = 'demo') {
         }
         const patches = extractCompletedLines(data.entries);
         const statuses = extractCommentaryStatuses(data.entries);
+        const metas = extractCommentaryMeta(data.entries);
         if (patches.length > 0) {
           setLinesBySeq((prev) => mergeCommentaryPatches(prev, patches));
         }
         if (statuses.length > 0) {
           setStatusBySeq((prev) => mergeCommentaryStatuses(prev, statuses));
+        }
+        if (metas.length > 0) {
+          setMetaBySeq((prev) => mergeCommentaryMeta(prev, metas));
         }
       })
       .catch(() => {
@@ -85,11 +93,15 @@ export function useCommentary(matchId = 'demo') {
       }
       const patches = extractCompletedLines(parsed.data.entries);
       const statuses = extractCommentaryStatuses(parsed.data.entries);
+      const metas = extractCommentaryMeta(parsed.data.entries);
       if (patches.length > 0) {
         setLinesBySeq((prev) => mergeCommentaryPatches(prev, patches));
       }
       if (statuses.length > 0) {
         setStatusBySeq((prev) => mergeCommentaryStatuses(prev, statuses));
+      }
+      if (metas.length > 0) {
+        setMetaBySeq((prev) => mergeCommentaryMeta(prev, metas));
       }
     } catch {
       // Ignore transient commentary recovery error; balls remain unaffected.
@@ -116,6 +128,7 @@ export function useCommentary(matchId = 'demo') {
   return {
     linesBySeq,
     statusBySeq,
+    metaBySeq,
     handleCommentaryEvent,
     handleReconnected,
     refreshCommentary,

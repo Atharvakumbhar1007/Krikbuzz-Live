@@ -1,3 +1,4 @@
+import { Icon } from '../../components/ui/Icon';
 import { useInstallPrompt } from './useInstallPrompt';
 import styles from './Pwa.module.css';
 
@@ -26,7 +27,8 @@ export function InstallAppButton() {
           void triggerInstall();
         }}
       >
-        {installing ? 'Installing…' : 'Install app'}
+        <Icon name="install" size={15} />
+        <span>{installing ? 'Installing…' : 'Install app'}</span>
       </button>
     );
   }
@@ -39,7 +41,8 @@ export function InstallAppButton() {
         aria-expanded={iosGuideOpen}
         onClick={() => setIosGuideOpen((prev) => !prev)}
       >
-        Install app
+        <Icon name="install" size={15} />
+        <span>Install app</span>
       </button>
       {iosGuideOpen && (
         <div className={styles.iosPopover} role="status">
