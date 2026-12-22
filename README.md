@@ -2,9 +2,38 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, **Phase 05 (Over Predictions and Live Leaderboard)**, **Phase 06 (Real-Time Fan Chat and AI Moderation)**, **Phase 07 (AI Ball Commentary and Grounded Ask the Match)**, **Phase 08 (Release Rehearsal)**, and **Phase 09 (Installable Offline PWA & Timestamped Scorecard)**.
+- **Live Deployment (Railway):** https://krikbuzz-live-production-1c822e07.up.railway.app
+- **System Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Production Runbook:** [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 
-## What exists in Phases 01–09
+Krikbuzz Live is an AI-powered, installable real-time cricket match centre featuring a persistent PostgreSQL T20 simulator (`2.5s` deliveries), raw ordered WebSocket streaming with long-disconnect replay, over predictions and competition leaderboard, AI-moderated fan chat, async AI ball commentary, database-grounded **Ask the match** Q&A, offline IndexedDB scorecard persistence, and a mobile-first stadium UI.
+
+## Feature Status Across Implemented Phases
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| **01 · Foundation** | Fastify 5 + React 19 + Vite 8 + PostgreSQL 17 pool, numbered SQL migrations, `/api/health`, `/api/ready`, SPA routing | Implemented & verified |
+| **02 · Auth & Roles** | Argon2id password hashing, 256-bit SHA-256 session tokens, in-memory client auth, RBAC (`fan` / `admin`), IP rate limits | Implemented & verified |
+| **03 · Cricket Engine** | Persistent deterministic T20 simulator (`2.5s` cadence, `FOR UPDATE` locks), `/api/matches`, `/balls`, admin `/simulate` | Implemented & verified |
+| **04 · Real-Time Feed** | Raw `ws` `/ws?matchId=demo&since=N` replay + live fan-out, origin check, slow-consumer `1013` isolation, gap repair | Implemented & verified |
+| **05 · Predictions** | Next-over bucket picks (`0-5`, `6-10`, `11+`), `+10`/`+3`/`+0` atomic settlement & innings voiding, cycle leaderboard | Implemented & verified |
+| **06 · Moderated Chat** | Continuous chat history (`before`/`limit`), `5/10s` per-user limiter, deterministic + Groq (`openai/gpt-oss-20b`) moderation | Implemented & verified |
+| **07 · AI Commentary & Ask** | Async `FOR UPDATE SKIP LOCKED` commentary worker + `commentary_variant_cache`; SQL-grounded `Ask` with shortcut & intent routing | Implemented & verified |
+| **08 · Production & Quota Fixes** | Railway build/migrate startup, deployment runbook, Ask shortcut protection & `12s`/`3s` Groq rate-limit pacing fixes (PR #1–#2) | Implemented & verified |
+| **09 · Offline PWA** | Manifest, original icons, Workbox shell-only SW (`/api` & `/ws` excluded), IndexedDB scorecard (`36` balls), bounded retry & 130+ ball replay (PR #3) | Implemented & verified |
+| **10 · Sports UI/UX** | Midnight stadium navy design system, team emblems, live ball animations, podium leaderboard, dynamic header offset mobile nav (PR #4) | Implemented & verified |
+| **12 · Final Docs** | Root `ARCHITECTURE.md`, reviewer guide, consolidated local vs. production evidence, secret/history audit, AI usage log | Completed (`docs/final-submission`) |
+
+## Reviewer Account Instructions (Safe Public Access)
+
+- Public visitors can watch live/simulated scores, view ball-by-ball commentary, view the leaderboard, read fan chat, inspect the offline cached scorecard, and use **Ask the match** without signing in.
+- To test **Over Predictions** and **Fan Chat** on https://krikbuzz-live-production-1c822e07.up.railway.app or locally:
+  1. Select **Account** -> **Create account**.
+  2. Register a standard `'fan'` account using any display name, valid email address, and password (`8–128` characters).
+  3. Switch back to **Live Match** (or return automatically from the prediction/chat sign-in prompt).
+  4. **Security notes:** Sessions store opaque bearer tokens strictly in React memory (`Cache-Control: no-store`); refreshing the browser clears your session and signs you out safely. No default password or shared admin credential is published or hardcoded; `/api/matches/:id/simulate` admin access is strictly out-of-band.
+
+## Technical Highlights Across Phases 01–10
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
@@ -289,8 +318,46 @@ node scripts/phase07-ai-smoke.mjs --live
 
 See `.env.example` for the full list of names (`NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `DATABASE_URL`, `TEST_DATABASE_URL`, `DB_POOL_MAX`, `DB_CONNECT_TIMEOUT_MS`, `READY_TIMEOUT_MS`, `SESSION_TTL_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT_MAX`, `AUTH_LOGIN_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `WS_ALLOWED_ORIGINS`, `WS_MAX_BUFFERED_BYTES`, `WS_MAX_QUEUE_LENGTH`, `WS_HEARTBEAT_INTERVAL_MS`, `WS_REPAIR_INTERVAL_MS`, `WS_MAX_PAYLOAD_BYTES`, `VITE_DEV_PORT`, `API_PORT`). Never prefix database or secret variables with `VITE_`.
 
+## Verification Evidence Summary (`docs/evidence/`)
+
+Detailed raw logs and command transcripts across all milestones live in [docs/evidence/](docs/evidence/phase-01.md) (`phase-01.md` through `phase-10.md`). Local and live production evidence are deliberately separated:
+
+### 1. Local Automated, Browser & Load Evidence
+
+Measured against local production builds (`npm run build`) and isolated local PostgreSQL 17 schemas (`krikbuzz_test`):
+
+- **Typecheck & Lint:** `npm run typecheck` (`0`) and `npm run lint` (`0` warnings/errors).
+- **Unit & Contract Suite (`npm test -- --run`):** `11` files / **`101` passed** (`0` failed, `0` skipped), covering cricket rules, auth validation & security headers, SW exclusions, IndexedDB backoff/stale-write guards (`fake-indexeddb`), UI helpers, commentary provenance, and Ask intent grounding.
+- **PostgreSQL Integration Suite (`npm run test:integration`):** `8` files / **`32` passed** (`0` failed, `0` skipped) in isolated schemas covering Argon2id auth/sessions, atomic tick locking, prediction settlement concurrency (`20` parallel submissions -> `1` row), chat moderation/cursors, WS replay/isolation, startup DB recovery, and SQL-verified Ask snapshots.
+- **Local `50 × 30` WebSocket Load Probe (`npm run test:ws-load -- --clients 50 --balls 30`):** `1,500 / 1,500` deliveries (`0` missing, `0` duplicates, `0` out-of-order, `0` REST mismatches), local loopback latency `min=8ms avg=27ms p50=21ms p95=71ms max=85ms`, `10` reconnects clean (`seq 27..32`), plus `5s` AI commentary delay + `1.2s` moderation delay isolation (`50/50` delivered, `ballMaxLatencyMs=85ms`). *Note: loopback latencies do not certify remote network latency.*
+- **Playwright Offline PWA Smoke (`npm run test:pwa`, two consecutive runs):** Passed Scenarios A–F including 1 initial navigation (no `clientsClaim` reload), offline cached shell reload, `131` and `132` contiguous replayed balls after disconnect across innings (`1` WebSocket, `120` UI bound, `36` IDB bound), `0` `/api` or `/ws` URLs in Cache Storage, repeat transitions, and offline empty state.
+- **Playwright Multi-Viewport UI Smoke (`npm run test:ui`):** Passed all `8` viewports (`320×640` through `1440×900`) with zero horizontal overflow, verified `--kb-header-height` sticky header clearance for all 5 mobile bottom nav links across `320px–768px`, keyboard navigation, password toggle, podium settlement, and `prefers-reduced-motion`.
+- **Live Groq Adapter Verification (Phase 06–07, opt-in):** Verified `openai/gpt-oss-20b` JSON-schema moderation (`test:ai-smoke`, `moderation-seven.mjs --live` `7/7`), commentary (`3/3`), and Ask intent classification (`3/3`).
+
+### 2. Live Production Checks (`https://krikbuzz-live-production-1c822e07.up.railway.app`)
+
+- **Automated Railway Probes (21 Dec 2026, pre-rate-limit-mitigation PR #2; [phase-08.md](docs/evidence/phase-08.md)):**
+  - Verified HTTP `200` on `/`, `/api/health`, `/api/ready`, `/api/matches`, `/api/matches/demo/balls`, `/api/matches/demo/leaderboard`, `/api/matches/demo/commentary`, and `30/30` complete commentary lines (`11` fresh, `19` reused).
+  - Read-only 50-client Python WebSocket probe (`seq 42..71`): `1,500 / 1,500` receipts (`0` missing/duplicate/out-of-order, REST match verified), generation gap `<= 2.506s`, remote median `188ms`, `p95=276ms`, `max=411ms`, reconnect (`since=67` -> `68..77`) in order.
+  - Observed `503 ASK_UNAVAILABLE` during Groq `429` bursts on 21 Dec before later succeeding (`Aarav Rao` at `63` runs through ball `90`), prompting PR #2 (`fix/ai-rate-limit`).
+- **Manual Production Verification Reported by Atharva:**
+  - Confirmed live score updates streaming continuously on the deployed Railway site.
+  - Confirmed **Ask the match** `"Who is top scorer?"` returning grounded match stats.
+  - Confirmed over prediction settlement awarding and displaying **`3` points** (adjacent bucket).
+  - Confirmed fan chat posting and displaying moderated messages.
+  - Confirmed cached offline scorecard rendering after page reload while offline.
+  - Confirmed live ball updates resuming automatically after network reconnection.
+
+## Honest AI Usage Log
+
+| Tool | How It Assisted | Human & Automated Verification Applied |
+| --- | --- | --- |
+| **Antigravity** | System architecture planning, TypeScript/React/Fastify implementation across Phases 01–10.1, SQL schema & invariant design, unit/integration/Playwright test authoring, PWA offline queue & replay race debugging, and final submission docs (`ARCHITECTURE.md`, `README.md`, evidence consolidation). | Every change was validated via strict `tsc --noEmit`, `eslint .`, `101` Vitest unit/contract tests, `32` isolated PostgreSQL 17 integration tests comparing against independent SQL queries, Chromium Playwright offline/UI tests across `320px–1440px`, `50`-client WS load probes, and secret scans. |
+| **ChatGPT** | Supplementary product review, Railway troubleshooting diagnostics, and copy/UI polish ideation. | Cross-checked all suggestions against actual source code, migrations, HTTP/WS contracts, and local/production logs before adopting; verified behavior manually in the deployed app and automated test suites. |
+
 ## Deployment & Walkthrough
 
+- Architecture diagram, PostgreSQL data model, replay/settlement flows & security guarantees: [ARCHITECTURE.md](ARCHITECTURE.md).
 - Production rehearsal runbook, environment variable names, TLS/WSS routing, backup/rollback, AI quota controls, and 100,000-fan scale-out architecture: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - Timed 20-minute competition walkthrough script: [docs/walkthrough.md](docs/walkthrough.md).
 - Verification evidence by phase: `docs/evidence/phase-01.md` through `docs/evidence/phase-10.md`.
