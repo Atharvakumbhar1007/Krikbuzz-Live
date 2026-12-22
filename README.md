@@ -102,10 +102,11 @@ See [docs/PHASE_09.md](docs/PHASE_09.md) for PWA architecture, lifecycle, cache 
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
 | `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/asset 404s, non-upgrade `GET /ws` JSON 404, real WS upgrade open, match/balls APIs, and unauthenticated simulate `401`. |
 | `npm run test:pwa` | Launches compiled production server against an isolated `TEST_DATABASE_URL` schema and runs 6 real-browser Playwright offline PWA scenarios (online install/SW control, offline refresh, missed-ball reconnect recovery, Cache Storage/IDB privacy audit, repeat transitions, and empty-storage offline state). |
+| `npm run test:ui` | Runs `scripts/phase10-ui-smoke.mjs` in Chromium across desktop & mobile (`320px`–`1440px`), verifying branding/scoreboard, filters, Ask, predictions, podium leaderboard, chat, auth password toggle, keyboard nav, reduced motion, offline/reconnecting states, single WebSocket connection, and `test-results/phase10/` screenshots. |
 | `npm run test:ws-load` | Runs `scripts/ws-load-probe.mjs` (50 simultaneous raw `ws` clients × 30 consecutive live balls + 10-client reconnect mid-replay). Defaults to a self-hosted ephemeral local run on an isolated `krikbuzz_test` schema; pass `--url <baseUrl>` or `WS_LOAD_URL` for a staging target. |
 | `npm run test:ai-smoke` | Explicitly invoked low-volume live Groq moderation smoke (`scripts/moderation-smoke.mjs`: 1 benign + 1 abusive synthetic sample). Requires server-only `GROQ_API_KEY`; exits `2` cleanly if unconfigured. |
 | `npm run test:p7-ai-smoke` | Opt-in Phase 07 live Groq smoke (`scripts/phase07-ai-smoke.mjs`). Skips cleanly without `--live`; pass `--live` to run 3 synthetic commentary + 3 Ask intent calls. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase09.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run review:zip` | Creates and verifies sanitized archives (`Krikbuzz-Live-Phase10.zip` source package + `Krikbuzz-Live-Phase10-Screenshots.zip` visual evidence) from explicit allowlists, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
@@ -292,7 +293,7 @@ See `.env.example` for the full list of names (`NODE_ENV`, `HOST`, `PORT`, `LOG_
 
 - Production rehearsal runbook, environment variable names, TLS/WSS routing, backup/rollback, AI quota controls, and 100,000-fan scale-out architecture: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - Timed 20-minute competition walkthrough script: [docs/walkthrough.md](docs/walkthrough.md).
-- Verification evidence by phase: `docs/evidence/phase-01.md` through `docs/evidence/phase-08.md`.
+- Verification evidence by phase: `docs/evidence/phase-01.md` through `docs/evidence/phase-10.md`.
 
 ## Troubleshooting
 

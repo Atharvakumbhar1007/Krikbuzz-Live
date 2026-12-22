@@ -1,0 +1,76 @@
+:root {
+  color-scheme: dark;
+
+  /* Core Surfaces */
+  --bg-page: #080f1c;
+  --bg-secondary: #0d1728;
+  --bg-card: #111e31;
+  --bg-elevated: #17263b;
+  --bg-input: #0a1424;
+
+  /* Brand & Semantic Accents */
+  --accent-primary: #36e39a;
+  --accent-primary-hover: #2bd18b;
+  --accent-primary-ink: #042117;
+  --accent-primary-soft: rgba(54, 227, 154, 0.14);
+
+  --accent-ai: #a78bfa;
+  --accent-ai-soft: rgba(167, 139, 250, 0.14);
+  --accent-ai-border: rgba(167, 139, 250, 0.38);
+
+  --accent-four: #38bdf8;
+  --accent-four-soft: rgba(56, 189, 248, 0.16);
+
+  --accent-six: #c084fc;
+  --accent-six-soft: rgba(192, 132, 252, 0.18);
+
+  --accent-wicket: #fb7185;
+  --accent-wicket-soft: rgba(251, 113, 133, 0.16);
+
+  --accent-prediction: #fbbf24;
+  --accent-prediction-soft: rgba(251, 191, 36, 0.15);
+
+  /* Team Identities */
+  --team-deccan: #f59e0b;
+  --team-deccan-soft: rgba(245, 158, 11, 0.15);
+  --team-coastal: #38bdf8;
+  --team-coastal-soft: rgba(56, 189, 248, 0.15);
+
+  /* Typography */
+  --text-primary: #f5f8fc;
+  --text-secondary: #a7b6cc;
+  --text-muted: #7b8fa8;
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Mono', 'SFMono-Regular', ui-monospace, 'Consolas', monospace;
+
+  /* Borders & Elevation */
+  --border-subtle: #26384f;
+  --border-strong: #364f6e;
+  --shadow-card: 0 10px 28px rgba(3, 8, 18, 0.32);
+  --shadow-elevated: 0 14px 36px rgba(3, 8, 18, 0.45);
+  --focus-ring: 0 0 0 2px #080f1c, 0 0 0 4px #36e39a;
+
+  /* 8px Spacing System */
+  --space-0-5: 4px;
+  --space-1: 8px;
+  --space-1-5: 12px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --space-5: 40px;
+  --space-6: 48px;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 160ms;
+  --duration-base: 260ms;
+  --duration-event: 360ms;
+}

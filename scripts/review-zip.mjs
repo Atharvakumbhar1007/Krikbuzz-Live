@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase09.2.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase10.1.zip');
+const screenshotsZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase10-Screenshots.zip');
 
-// Explicit allowlist of reviewed Phase 01–09 files.
+// Explicit allowlist of reviewed Phase 01–10 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -23,6 +24,13 @@ const ALLOWLIST = [
   'client/public/manifest.webmanifest',
   'client/src/App.module.css',
   'client/src/App.tsx',
+  'client/src/components/ui/Avatar.tsx',
+  'client/src/components/ui/Button.tsx',
+  'client/src/components/ui/EmptyState.tsx',
+  'client/src/components/ui/Icon.tsx',
+  'client/src/components/ui/Skeleton.tsx',
+  'client/src/components/ui/StatusBadge.tsx',
+  'client/src/components/ui/Ui.module.css',
   'client/src/features/ask/AskPanel.module.css',
   'client/src/features/ask/AskPanel.tsx',
   'client/src/features/ask/askClient.ts',
@@ -41,7 +49,10 @@ const ALLOWLIST = [
   'client/src/features/commentary/useCommentary.ts',
   'client/src/features/match/MatchCentre.module.css',
   'client/src/features/match/MatchCentre.tsx',
+  'client/src/features/match/TeamEmblem.tsx',
   'client/src/features/match/matchStore.ts',
+  'client/src/features/match/matchViewHelpers.ts',
+  'client/src/features/match/teamIdentity.ts',
   'client/src/features/match/useMatchFeed.ts',
   'client/src/features/offline/OfflineBanner.module.css',
   'client/src/features/offline/OfflineBanner.tsx',
@@ -59,6 +70,9 @@ const ALLOWLIST = [
   'client/src/features/pwa/useInstallPrompt.ts',
   'client/src/healthClient.ts',
   'client/src/main.tsx',
+  'client/src/styles/globals.css',
+  'client/src/styles/motion.css',
+  'client/src/styles/tokens.css',
   'compose.yaml',
   'docs/DEPLOYMENT.md',
   'docs/PHASE_01.md',
@@ -69,6 +83,7 @@ const ALLOWLIST = [
   'docs/PHASE_06.md',
   'docs/PHASE_07.md',
   'docs/PHASE_09.md',
+  'docs/PHASE_10.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
   'docs/evidence/phase-03.md',
@@ -78,6 +93,7 @@ const ALLOWLIST = [
   'docs/evidence/phase-07.md',
   'docs/evidence/phase-08.md',
   'docs/evidence/phase-09.md',
+  'docs/evidence/phase-10.md',
   'docs/walkthrough.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
@@ -94,6 +110,7 @@ const ALLOWLIST = [
   'scripts/moderation-smoke.mjs',
   'scripts/phase07-ai-smoke.mjs',
   'scripts/phase09-pwa-smoke.mjs',
+  'scripts/phase10-ui-smoke.mjs',
   'scripts/review-zip.mjs',
   'scripts/smoke.mjs',
   'scripts/start.mjs',
@@ -156,6 +173,7 @@ const ALLOWLIST = [
   'tests/unit/predictionsAndStore.test.ts',
   'tests/unit/pwa.test.ts',
   'tests/unit/realtimeAndStore.test.ts',
+  'tests/unit/uiPhase10.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',
   'tsconfig.tests.json',
@@ -299,14 +317,14 @@ function scanFiles(files) {
   }
 }
 
-function createAndVerifyZipWindows(files) {
+function createAndVerifyZipWindows(files, targetZipPath) {
   const listLiteral = files.map((f) => `'${f.replace(/'/g, "''")}'`).join(',');
   const psScript = `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = '${rootDir.replace(/'/g, "''")}'
-$zipPath = '${outputZipPath.replace(/'/g, "''")}'
+$zipPath = '${targetZipPath.replace(/'/g, "''")}'
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
 try {
@@ -330,7 +348,7 @@ try {
   });
 }
 
-function createAndVerifyZipPosix(files) {
+function createAndVerifyZipPosix(files, targetZipPath) {
   const pyScript = `
 import json, os, sys, zipfile
 root, out_path = sys.argv[1], sys.argv[2]
@@ -344,7 +362,7 @@ with zipfile.ZipFile(out_path, 'r') as zf:
     for info in sorted(zf.infolist(), key=lambda i: i.filename):
         print(f"{info.filename}|{info.file_size}")
 `;
-  return execFileSync('python3', ['-c', pyScript, rootDir, outputZipPath, JSON.stringify(files)], {
+  return execFileSync('python3', ['-c', pyScript, rootDir, targetZipPath, JSON.stringify(files)], {
     encoding: 'utf8',
   });
 }
@@ -378,17 +396,45 @@ function verifyArchiveListing(listingText, expectedFiles) {
   return actualEntries;
 }
 
+const SCREENSHOT_ALLOWLIST = [
+  'test-results/phase10/before-desktop.png',
+  'test-results/phase10/before-mobile.png',
+  'test-results/phase10/before-auth.png',
+  'test-results/phase10/after-desktop-live.png',
+  'test-results/phase10/after-mobile-live.png',
+  'test-results/phase10/after-over-and-commentary.png',
+  'test-results/phase10/after-ask.png',
+  'test-results/phase10/after-predictions.png',
+  'test-results/phase10/after-leaderboard.png',
+  'test-results/phase10/after-chat.png',
+  'test-results/phase10/after-login.png',
+  'test-results/phase10/after-register.png',
+  'test-results/phase10/after-offline.png',
+  'test-results/phase10/after-reconnecting.png',
+].sort();
+
 scanFiles(ALLOWLIST);
 const listing =
   process.platform === 'win32'
-    ? createAndVerifyZipWindows(ALLOWLIST)
-    : createAndVerifyZipPosix(ALLOWLIST);
+    ? createAndVerifyZipWindows(ALLOWLIST, outputZipPath)
+    : createAndVerifyZipPosix(ALLOWLIST, outputZipPath);
 const verifiedEntries = verifyArchiveListing(listing, ALLOWLIST);
 const archiveBytes = statSync(outputZipPath).size;
 
 process.stdout.write(`REVIEW_ZIP_OK path=${outputZipPath}\n`);
 process.stdout.write(`FILE_COUNT=${verifiedEntries.length} ARCHIVE_BYTES=${archiveBytes}\n`);
 process.stdout.write('SECURITY_CHECK=PASS (.env.example placeholders verified, 0 secrets or excluded files)\n');
-for (const entry of verifiedEntries) {
-  process.stdout.write(`${String(entry.size).padStart(8)}  ${entry.entryName}\n`);
+
+for (const relShot of SCREENSHOT_ALLOWLIST) {
+  if (!existsSync(path.join(rootDir, relShot))) {
+    throw new Error(`Screenshot missing for visual evidence archive: ${relShot}`);
+  }
 }
+const shotListing =
+  process.platform === 'win32'
+    ? createAndVerifyZipWindows(SCREENSHOT_ALLOWLIST, screenshotsZipPath)
+    : createAndVerifyZipPosix(SCREENSHOT_ALLOWLIST, screenshotsZipPath);
+const verifiedShots = verifyArchiveListing(shotListing, SCREENSHOT_ALLOWLIST);
+const shotsBytes = statSync(screenshotsZipPath).size;
+process.stdout.write(`SCREENSHOTS_ZIP_OK path=${screenshotsZipPath}\n`);
+process.stdout.write(`SCREENSHOT_COUNT=${verifiedShots.length} SCREENSHOTS_BYTES=${shotsBytes}\n`);

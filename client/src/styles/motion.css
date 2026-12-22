@@ -1,0 +1,92 @@
+@keyframes kbScorePop {
+  0% {
+    opacity: 0.72;
+    transform: translateY(3px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes kbLivePulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes kbCardEventFour {
+  0% {
+    opacity: 0.85;
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.55), 0 8px 24px rgba(56, 189, 248, 0.16);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+@keyframes kbCardEventSix {
+  0% {
+    opacity: 0.85;
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 1px rgba(192, 132, 252, 0.6), 0 8px 24px rgba(192, 132, 252, 0.18);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+@keyframes kbCardEventWicket {
+  0% {
+    opacity: 0.86;
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 1px rgba(251, 113, 133, 0.62), 0 8px 24px rgba(251, 113, 133, 0.18);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+@keyframes kbBallPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes kbSkeletonPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.82;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

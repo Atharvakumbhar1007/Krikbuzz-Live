@@ -1,59 +1,55 @@
 .installButton {
-  min-height: 2.35rem;
-  padding: 0.35rem 0.8rem;
-  border-radius: 999px;
-  border: 1px solid #39b980;
-  background-color: #133f2e;
-  color: #e6fff3;
-  font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(54, 227, 154, 0.42);
+  background: rgba(54, 227, 154, 0.14);
+  color: #a8f8d5;
+  font-size: 0.8125rem;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  flex: 0 0 auto;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
 }
 
 .installButton:hover:not(:disabled) {
-  background-color: #18513c;
+  background: rgba(54, 227, 154, 0.22);
+  border-color: var(--accent-primary);
 }
 
 .installButton:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
-}
-
-.installButton:focus-visible,
-.refreshButton:focus-visible,
-.dismissButton:focus-visible {
-  outline: 3px solid var(--focus-ring);
-  outline-offset: 2px;
 }
 
 .iosWrap {
   position: relative;
-  display: inline-flex;
-  align-items: center;
 }
 
 .iosPopover {
   position: absolute;
-  top: calc(100% + 0.5rem);
   right: 0;
+  top: calc(100% + 8px);
   z-index: 40;
-  width: min(19rem, calc(100vw - 2rem));
-  padding: 0.75rem 0.85rem;
-  border-radius: 0.75rem;
+  width: min(300px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background-color: var(--bg-surface-elevated);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-elevated);
+  display: grid;
+  gap: 10px;
 }
 
 .iosText {
   margin: 0;
   font-size: 0.8125rem;
+  line-height: 1.45;
   color: var(--text-primary);
 }
 
@@ -62,47 +58,73 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.65rem;
-  padding: 0.7rem 0.9rem;
-  border-radius: 0.75rem;
-  border: 1px solid #39b980;
-  background-color: #0f3627;
-  color: #e6fff3;
+  gap: 12px;
+  margin-bottom: var(--space-2);
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: linear-gradient(135deg, rgba(23, 38, 59, 0.96), rgba(17, 30, 49, 0.96));
+  box-shadow: var(--shadow-card);
+}
+
+.updateLead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.updateIcon {
+  color: var(--accent-four);
+  display: inline-flex;
+  flex-shrink: 0;
 }
 
 .updateText {
   margin: 0;
-  font-size: 0.85rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-primary);
 }
 
 .updateActions {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  flex: 0 0 auto;
-}
-
-.refreshButton,
-.dismissButton {
-  min-height: 2.35rem;
-  padding: 0.35rem 0.85rem;
-  border-radius: 0.55rem;
-  font-family: inherit;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  cursor: pointer;
-  white-space: nowrap;
+  gap: 8px;
 }
 
 .refreshButton {
-  border: 1.5px solid var(--accent-pitch);
-  background-color: var(--accent-pitch);
-  color: #0b1c15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent-four);
+  background: var(--accent-four);
+  color: #062033;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.refreshButton:hover {
+  background: #59caf9;
 }
 
 .dismissButton {
-  border: 1px solid var(--border-strong);
-  background-color: transparent;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dismissButton:hover {
   color: var(--text-primary);
+  border-color: var(--border-strong);
 }

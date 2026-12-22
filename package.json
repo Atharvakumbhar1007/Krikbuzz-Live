@@ -20,6 +20,7 @@
     "start": "node scripts/start.mjs",
     "smoke": "node scripts/smoke.mjs",
     "test:pwa": "node scripts/phase09-pwa-smoke.mjs",
+    "test:ui": "node scripts/phase10-ui-smoke.mjs",
     "test:ws-load": "node scripts/ws-load-probe.mjs",
     "test:ai-smoke": "node scripts/moderation-smoke.mjs",
     "test:p7-ai-smoke": "node scripts/phase07-ai-smoke.mjs",

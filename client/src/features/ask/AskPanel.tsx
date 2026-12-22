@@ -3,7 +3,10 @@ import {
   countUnicodeCodePoints,
   MAX_ASK_CODE_POINTS,
 } from '../../../../shared/contracts';
+import { Icon } from '../../components/ui/Icon';
+import { Skeleton } from '../../components/ui/Skeleton';
 import type { MatchConnectionStatus } from '../match/matchStore';
+import type { AskTurn } from './useAsk';
 import styles from './AskPanel.module.css';
 
 const SHORTCUTS = [
@@ -20,6 +23,7 @@ export interface AskPanelProps {
   question: string;
   lastQuestion: string | null;
   answer: string | null;
+  history?: readonly AskTurn[];
   loading: boolean;
   error: string | null;
   cooldownSeconds: number;
@@ -34,6 +38,7 @@ export function AskPanel({
   question,
   lastQuestion,
   answer,
+  history = [],
   loading,
   error,
   cooldownSeconds,
@@ -44,6 +49,7 @@ export function AskPanel({
 }: AskPanelProps) {
   const headingId = useId();
   const inputId = useId();
+
   const count = countUnicodeCodePoints(question);
   const overLimit = count > MAX_ASK_CODE_POINTS;
   const isOfflineOrDisconnected =
@@ -57,6 +63,8 @@ export function AskPanel({
     question.trim().length > 0 &&
     !overLimit;
 
+  const priorHistory = history.slice(1);
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSubmit) return;
@@ -66,14 +74,20 @@ export function AskPanel({
   return (
     <section id={id} className={styles.card} aria-labelledby={headingId}>
       <div className={styles.cardHeader}>
-        <h2 id={headingId} className={styles.cardTitle}>
-          Ask the match
-        </h2>
+        <div className={styles.titleGroup}>
+          <span className={styles.aiIcon}>
+            <Icon name="sparkle" size={16} />
+          </span>
+          <h2 id={headingId} className={styles.cardTitle}>
+            Ask the match
+          </h2>
+        </div>
         <span className={styles.badge}>DB-grounded</span>
       </div>
 
       <p className={styles.lead}>
-        Answers come strictly from persisted PostgreSQL match rows — never invented stats.
+        Single-turn match questions answered strictly from persisted PostgreSQL records — never
+        invented stats.
       </p>
 
       <div className={styles.shortcuts} aria-label="Quick match questions">
@@ -116,13 +130,14 @@ export function AskPanel({
             {count}/{MAX_ASK_CODE_POINTS}
           </span>
           <button type="submit" className={styles.submitButton} disabled={!canSubmit}>
-            {cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : loading ? 'Checking…' : 'Ask'}
+            <Icon name="sparkle" size={14} />
+            <span>{cooldownSeconds > 0 ? `Wait ${cooldownSeconds}s` : loading ? 'Checking…' : 'Ask'}</span>
           </button>
         </div>
       </form>
 
       {isOfflineOrDisconnected && (
-        <p className={styles.lead} role="status">
+        <p className={styles.lead} role="status" style={{ marginTop: '10px', marginBottom: 0 }}>
           {connectionStatus === 'offline'
             ? "You're offline. Ask the Match requires an internet connection and is unavailable while offline."
             : connectionStatus === 'reconnecting'
@@ -133,7 +148,9 @@ export function AskPanel({
 
       {loading && (
         <div className={styles.answerBox} role="status" aria-live="polite">
-          Checking persisted match records…
+          <p className={styles.questionEcho}>Checking persisted match records…</p>
+          <Skeleton width="90%" height="14px" />
+          <Skeleton width="65%" height="14px" />
         </div>
       )}
 
@@ -141,6 +158,7 @@ export function AskPanel({
         <div className={styles.answerBox} role="status" aria-live="polite">
           {lastQuestion && <p className={styles.questionEcho}>Q: {lastQuestion}</p>}
           <p className={styles.answerText}>{answer}</p>
+          <p className={styles.answerMeta}>Each question is evaluated independently against current match rows.</p>
         </div>
       )}
 
@@ -152,6 +170,20 @@ export function AskPanel({
               Retry
             </button>
           )}
+        </div>
+      )}
+
+      {priorHistory.length > 0 && (
+        <div className={styles.historyBlock}>
+          <p className={styles.historyLabel}>Session questions (in memory only)</p>
+          <ul className={styles.historyList}>
+            {priorHistory.map((item) => (
+              <li key={item.id} className={styles.historyItem}>
+                <p className={styles.historyQ}>{item.question}</p>
+                <p className={styles.historyA}>{item.answer}</p>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </section>
