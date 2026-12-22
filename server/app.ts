@@ -139,8 +139,18 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
     reply.header('X-Content-Type-Options', 'nosniff');
     reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     reply.header('X-Frame-Options', 'DENY');
-    if (isAuthPath(extractPathname(request.url))) {
+    const pathname = extractPathname(request.url);
+    if (isAuthPath(pathname)) {
       reply.header('Cache-Control', 'no-store');
+    } else if (
+      pathname === '/sw.js' ||
+      pathname === '/manifest.webmanifest' ||
+      pathname === '/' ||
+      pathname === '/index.html'
+    ) {
+      reply.header('Cache-Control', 'no-cache');
+    } else if (pathname.startsWith('/assets/') && reply.statusCode === 200) {
+      reply.header('Cache-Control', 'public, max-age=31536000, immutable');
     }
     return payload;
   });

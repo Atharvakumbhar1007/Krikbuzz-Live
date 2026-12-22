@@ -36,7 +36,13 @@ function mapZodFieldErrors(
   return next;
 }
 
-export function AuthPanel({ onAuthenticated }: { onAuthenticated?: () => void }) {
+export function AuthPanel({
+  onAuthenticated,
+  isOffline = false,
+}: {
+  onAuthenticated?: () => void;
+  isOffline?: boolean;
+}) {
   const { session, setSession, clearSession, returnToMatchAfterAuth, consumeReturnToMatch } =
     useAuth();
   const idPrefix = useId();
@@ -96,7 +102,11 @@ export function AuthPanel({ onAuthenticated }: { onAuthenticated?: () => void })
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (inFlightRef.current || submitting) {
+    if (inFlightRef.current || submitting || isOffline) {
+      if (isOffline) {
+        setServerError('You are offline. Sign in and account creation require an internet connection.');
+        setStatusMessage('Sign in unavailable while offline.');
+      }
       return;
     }
 
@@ -411,6 +421,14 @@ export function AuthPanel({ onAuthenticated }: { onAuthenticated?: () => void })
               )}
             </div>
 
+            {isOffline && (
+              <div className={styles.errorBanner} role="status">
+                You&apos;re offline. Sign in and account creation require an internet connection
+                and are paused until you reconnect. Saved scorecards remain readable without
+                signing in.
+              </div>
+            )}
+
             {serverError && (
               <div className={styles.errorBanner} role="alert">
                 {serverError}
@@ -418,7 +436,11 @@ export function AuthPanel({ onAuthenticated }: { onAuthenticated?: () => void })
             )}
 
             <div className={styles.actions}>
-              <button type="submit" className={styles.submitButton} disabled={submitting}>
+              <button
+                type="submit"
+                className={styles.submitButton}
+                disabled={submitting || isOffline}
+              >
                 {submitting
                   ? mode === 'signup'
                     ? 'Creating account…'

@@ -132,6 +132,14 @@
   margin: 0 auto;
 }
 
+.brandRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
 .brand {
   display: flex;
   align-items: center;

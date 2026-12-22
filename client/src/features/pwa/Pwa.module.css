@@ -1,0 +1,108 @@
+.installButton {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid #39b980;
+  background-color: #133f2e;
+  color: #e6fff3;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.installButton:hover:not(:disabled) {
+  background-color: #18513c;
+}
+
+.installButton:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.installButton:focus-visible,
+.refreshButton:focus-visible,
+.dismissButton:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.iosWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.iosPopover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 40;
+  width: min(19rem, calc(100vw - 2rem));
+  padding: 0.75rem 0.85rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface-elevated);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.iosText {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--text-primary);
+}
+
+.updateBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 0.75rem;
+  border: 1px solid #39b980;
+  background-color: #0f3627;
+  color: #e6fff3;
+}
+
+.updateText {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.updateActions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 0 0 auto;
+}
+
+.refreshButton,
+.dismissButton {
+  min-height: 2.35rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 0.55rem;
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.refreshButton {
+  border: 1.5px solid var(--accent-pitch);
+  background-color: var(--accent-pitch);
+  color: #0b1c15;
+}
+
+.dismissButton {
+  border: 1px solid var(--border-strong);
+  background-color: transparent;
+  color: var(--text-primary);
+}

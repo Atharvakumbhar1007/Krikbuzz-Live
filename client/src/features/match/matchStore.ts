@@ -1,5 +1,10 @@
 import type { BallEventDto, MatchSummaryDto } from '../../../../shared/contracts.js';
 import type { ScoreDto } from '../../../../shared/cricket.js';
+import {
+  MAX_OFFLINE_RECENT_BALLS,
+  type OfflineScorecardInput,
+  type OfflineScorecardSnapshot,
+} from '../offline/offlineTypes.js';
 
 export const RECENT_DISPLAY_WINDOW = 36;
 export const MAX_RETAINED_BALLS = 120;
@@ -20,6 +25,10 @@ export interface CaughtUpNotice {
   toSeq: number;
 }
 
+export interface SnapshotResyncNotice {
+  toSeq: number;
+}
+
 export interface FeedBallEntry {
   readonly ball: BallEventDto;
   readonly isReplayed: boolean;
@@ -35,10 +44,15 @@ export interface MatchFeedState {
   readonly lastContiguousSeq: number;
   readonly connectionStatus: MatchConnectionStatus;
   readonly caughtUpNotice: CaughtUpNotice | null;
+  readonly resyncedNotice: SnapshotResyncNotice | null;
   readonly announcement: string;
   readonly lastDeliveryAtMs: number | null;
   readonly error: string | null;
   readonly hasBootstrapped: boolean;
+  readonly hasAuthoritativeSync: boolean;
+  readonly isOfflineSnapshot: boolean;
+  readonly lastSavedAtMs: number | null;
+  readonly offlineRestoreChecked: boolean;
 }
 
 export function createInitialMatchFeedState(matchId = 'demo'): MatchFeedState {
@@ -51,10 +65,15 @@ export function createInitialMatchFeedState(matchId = 'demo'): MatchFeedState {
     lastContiguousSeq: 0,
     connectionStatus: 'loading',
     caughtUpNotice: null,
+    resyncedNotice: null,
     announcement: 'Loading live match score.',
     lastDeliveryAtMs: null,
     error: null,
     hasBootstrapped: false,
+    hasAuthoritativeSync: false,
+    isOfflineSnapshot: false,
+    lastSavedAtMs: null,
+    offlineRestoreChecked: false,
   };
 }
 
@@ -62,6 +81,25 @@ function mergeEntries(
   existing: readonly FeedBallEntry[],
   incoming: readonly FeedBallEntry[],
 ): FeedBallEntry[] {
+  if (incoming.length === 0) {
+    return existing.length <= MAX_RETAINED_BALLS
+      ? [...existing]
+      : existing.slice(existing.length - MAX_RETAINED_BALLS);
+  }
+  const lastExisting = existing[existing.length - 1];
+  const firstIncoming = incoming[0];
+  if (
+    incoming.length === 1 &&
+    lastExisting &&
+    firstIncoming &&
+    firstIncoming.ball.seq > lastExisting.ball.seq
+  ) {
+    const appended = [...existing, firstIncoming];
+    return appended.length <= MAX_RETAINED_BALLS
+      ? appended
+      : appended.slice(appended.length - MAX_RETAINED_BALLS);
+  }
+
   const bySeq = new Map<number, FeedBallEntry>();
   for (const entry of existing) {
     bySeq.set(entry.ball.seq, entry);
@@ -82,6 +120,7 @@ export function bootstrapFromSnapshot(
   state: MatchFeedState,
   match: MatchSummaryDto,
   recentBalls: readonly BallEventDto[],
+  nowMs = Date.now(),
 ): MatchFeedState {
   const displayEntries: FeedBallEntry[] = recentBalls
     .filter((ball) => ball.matchId === state.matchId && ball.seq <= match.lastSeq)
@@ -102,10 +141,54 @@ export function bootstrapFromSnapshot(
     lastContiguousSeq: match.lastSeq,
     error: null,
     hasBootstrapped: true,
+    hasAuthoritativeSync: true,
+    isOfflineSnapshot: false,
+    lastSavedAtMs: nowMs,
+    offlineRestoreChecked: true,
+    caughtUpNotice: null,
+    resyncedNotice: null,
     announcement:
       match.lastSeq === 0
         ? `${match.battingTeam} ready to bat. Waiting for first delivery.`
         : `${match.battingTeam} ${match.score.runs} for ${match.score.wickets} after ${match.score.overs} overs.`,
+  };
+}
+
+export function restoreFromOfflineSnapshot(
+  state: MatchFeedState,
+  snapshot: OfflineScorecardSnapshot,
+): MatchFeedState {
+  if (snapshot.matchId !== state.matchId) {
+    return { ...state, offlineRestoreChecked: true };
+  }
+  // Never allow an asynchronous IndexedDB restore to overwrite newer authoritative live data.
+  if (state.hasAuthoritativeSync) {
+    return { ...state, offlineRestoreChecked: true };
+  }
+  if (state.match !== null && state.lastContiguousSeq >= snapshot.lastContiguousSeq) {
+    return { ...state, offlineRestoreChecked: true };
+  }
+
+  const cachedEntries: FeedBallEntry[] = snapshot.recentBalls
+    .filter((ball) => ball.matchId === state.matchId && ball.seq <= snapshot.lastContiguousSeq)
+    .map((ball) => ({
+      ball,
+      isReplayed: false,
+      animateLive: false,
+    }));
+
+  return {
+    ...state,
+    match: snapshot.match,
+    pendingAheadSnapshot: null,
+    displayScore: snapshot.match.score,
+    entries: mergeEntries([], cachedEntries),
+    lastContiguousSeq: snapshot.lastContiguousSeq,
+    isOfflineSnapshot: true,
+    lastSavedAtMs: snapshot.savedAtMs,
+    offlineRestoreChecked: true,
+    error: null,
+    announcement: `Offline. Showing last saved score: ${snapshot.match.battingTeam} ${snapshot.match.score.runs} for ${snapshot.match.score.wickets} after ${snapshot.match.score.overs} overs.`,
   };
 }
 
@@ -189,6 +272,10 @@ export function applyIncomingBall(
       displayScore: ball.score,
       lastContiguousSeq: ball.seq,
       lastDeliveryAtMs: options.nowMs,
+      lastSavedAtMs: options.nowMs,
+      hasAuthoritativeSync: true,
+      hasBootstrapped: true,
+      isOfflineSnapshot: false,
       connectionStatus: nextStatus,
       announcement: liveAnnouncement ?? state.announcement,
     },
@@ -198,6 +285,7 @@ export function applyIncomingBall(
 export function applySnapshotRefresh(
   state: MatchFeedState,
   freshMatch: MatchSummaryDto,
+  nowMs = Date.now(),
 ): MatchFeedState {
   if (freshMatch.id !== state.matchId) {
     return state;
@@ -226,7 +314,43 @@ export function applySnapshotRefresh(
         ? null
         : state.pendingAheadSnapshot,
     displayScore: state.displayScore ?? freshMatch.score,
+    hasAuthoritativeSync: true,
+    hasBootstrapped: true,
+    isOfflineSnapshot: false,
+    lastSavedAtMs: nowMs,
     error: null,
+  };
+}
+
+export function extractPersistableScorecard(
+  state: MatchFeedState,
+  authoritativeReplace = false,
+): OfflineScorecardInput | null {
+  if (
+    !state.hasAuthoritativeSync ||
+    state.isOfflineSnapshot ||
+    state.match === null ||
+    state.displayScore === null ||
+    state.lastSavedAtMs === null
+  ) {
+    return null;
+  }
+  // Only persist coherent snapshots where match metadata and contiguous ball cursor match.
+  if (state.match.id !== state.matchId || state.match.lastSeq !== state.lastContiguousSeq) {
+    return null;
+  }
+  const boundedBalls = state.entries
+    .slice(-MAX_OFFLINE_RECENT_BALLS)
+    .map((entry) => entry.ball)
+    .filter((ball) => ball.matchId === state.matchId && ball.seq <= state.lastContiguousSeq);
+
+  return {
+    matchId: state.matchId,
+    match: state.match,
+    recentBalls: boundedBalls,
+    lastContiguousSeq: state.lastContiguousSeq,
+    savedAtMs: state.lastSavedAtMs,
+    authoritativeReplace,
   };
 }
 

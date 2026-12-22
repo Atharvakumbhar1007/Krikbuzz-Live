@@ -10,6 +10,7 @@ import { useAuth } from '../auth/authContextValue';
 import { ChatPanel } from '../chat/ChatPanel';
 import { useChat } from '../chat/useChat';
 import { useCommentary } from '../commentary/useCommentary';
+import { OfflineBanner } from '../offline/OfflineBanner';
 import { LeaderboardPanel } from '../predictions/LeaderboardPanel';
 import { PredictionsPanel } from '../predictions/PredictionsPanel';
 import { usePredictions } from '../predictions/usePredictions';
@@ -126,7 +127,18 @@ export function MatchCentre({
     };
   }, [onPredictionsReconnect, onChatReconnect, onCommentaryReconnect]);
 
-  const { match, displayScore, entries, connectionStatus, caughtUpNotice, error } = state;
+  const {
+    match,
+    displayScore,
+    entries,
+    connectionStatus,
+    caughtUpNotice,
+    resyncedNotice,
+    error,
+    isOfflineSnapshot,
+    lastSavedAtMs,
+    offlineRestoreChecked,
+  } = state;
   const statusInfo = STATUS_META[connectionStatus];
   const currentOver = selectCurrentOverEntries(entries, match, displayScore);
   const reverseFeed = [...entries].reverse();
@@ -138,7 +150,26 @@ export function MatchCentre({
       : predictions.myState.serverNextPredictable;
 
   const isConnectionReady =
-    connectionStatus === 'live' || connectionStatus === 'connecting';
+    !isOfflineSnapshot && (connectionStatus === 'live' || connectionStatus === 'connecting');
+
+  const headerContextLabel =
+    connectionStatus === 'live'
+      ? 'Simulated live'
+      : connectionStatus === 'offline' || isOfflineSnapshot
+        ? match
+          ? 'Saved offline'
+          : 'Offline'
+        : connectionStatus === 'reconnecting'
+          ? match
+            ? 'Syncing score'
+            : 'Reconnecting'
+          : connectionStatus === 'stale'
+            ? 'Stale snapshot'
+            : connectionStatus === 'unavailable'
+              ? match
+                ? 'Saved snapshot'
+                : 'Unavailable'
+              : 'Connecting';
 
   useEffect(() => {
     onDiagnosticsChange?.({
@@ -177,9 +208,9 @@ export function MatchCentre({
       </div>
 
       {/* Sticky broadcast scoreboard header (fan-facing; technical sequence ids live in Diagnostics) */}
-      <section className={styles.scoreHeader} aria-label="Live scoreboard">
+      <section className={styles.scoreHeader} aria-label="Match scoreboard">
         <div className={styles.scoreTopRow}>
-          <span className={styles.simLabel}>Simulated live</span>
+          <span className={styles.simLabel}>{headerContextLabel}</span>
           <span className={styles.connPill} data-tone={statusInfo.tone}>
             <span className={styles.connDot} aria-hidden="true" />
             {statusInfo.label}
@@ -233,6 +264,11 @@ export function MatchCentre({
               </p>
             )}
           </>
+        ) : (connectionStatus === 'offline' || connectionStatus === 'unavailable') &&
+          offlineRestoreChecked ? (
+          <p className={styles.emptyText}>
+            No saved match score yet. Connect to load live updates.
+          </p>
         ) : (
           <div className={styles.skeletonBlock} aria-label="Loading match score">
             <div className={styles.skeletonLineWide} />
@@ -251,25 +287,26 @@ export function MatchCentre({
         </div>
       )}
 
+      {!caughtUpNotice && resyncedNotice && (
+        <div className={styles.caughtUpBanner} role="status">
+          Latest match score restored from server (seq {resyncedNotice.toSeq}).
+        </div>
+      )}
+
       {connectionStatus === 'stale' && (
         <div className={styles.warnBanner}>
           No new delivery received for over 10 seconds. Checking feed health…
         </div>
       )}
 
-      {(connectionStatus === 'offline' || connectionStatus === 'unavailable' || error) && (
-        <div className={styles.errorBanner} role="alert">
-          <p className={styles.errorText}>
-            {error ??
-              (connectionStatus === 'offline'
-                ? 'Offline — waiting for network connection to replay missed deliveries.'
-                : 'Live feed unavailable.')}
-          </p>
-          <button type="button" className={styles.retryButton} onClick={retry}>
-            Retry
-          </button>
-        </div>
-      )}
+      <OfflineBanner
+        connectionStatus={connectionStatus}
+        hasSavedMatch={match !== null}
+        lastSavedAtMs={lastSavedAtMs}
+        offlineRestoreChecked={offlineRestoreChecked}
+        error={error}
+        onRetry={retry}
+      />
 
       {/* Responsive layout: single column on phones (predictions below over), two columns on desktop */}
       <div className={styles.dashboardGrid}>
@@ -371,6 +408,7 @@ export function MatchCentre({
             loading={ask.loading}
             error={ask.error}
             cooldownSeconds={ask.cooldownSeconds}
+            connectionStatus={connectionStatus}
             onQuestionChange={ask.setQuestion}
             onAsk={ask.ask}
             onRetry={ask.retry}
@@ -434,7 +472,11 @@ export function MatchCentre({
               Recent deliveries
             </h2>
             <span className={styles.cardSub}>
-              {reverseFeed.length > 0 ? `${reverseFeed.length} shown` : 'Live stream'}
+              {reverseFeed.length > 0
+                ? `${reverseFeed.length} shown`
+                : connectionStatus === 'offline'
+                  ? 'Offline'
+                  : 'Live stream'}
             </span>
           </div>
 
@@ -442,7 +484,9 @@ export function MatchCentre({
             <p className={styles.emptyText}>
               {connectionStatus === 'loading'
                 ? 'Loading delivery history…'
-                : 'No balls bowled yet. First delivery arrives automatically.'}
+                : connectionStatus === 'offline'
+                  ? 'Offline — connect to the internet to load live deliveries.'
+                  : 'No balls bowled yet. First delivery arrives automatically.'}
             </p>
           ) : (
             <ol className={styles.feedList}>

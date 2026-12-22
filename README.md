@@ -2,9 +2,9 @@
 
 India AI Open 2026 — Full Stack Developer Build.
 
-This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, **Phase 05 (Over Predictions and Live Leaderboard)**, **Phase 06 (Real-Time Fan Chat and AI Moderation)**, and **Phase 07 (AI Ball Commentary and Grounded Ask the Match)**.
+This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Authentication and Roles)**, **Phase 03 (Persistent Cricket Simulator and Match APIs)**, **Phase 04 (Real-Time WebSockets and Mobile Match Centre)**, **Phase 05 (Over Predictions and Live Leaderboard)**, **Phase 06 (Real-Time Fan Chat and AI Moderation)**, **Phase 07 (AI Ball Commentary and Grounded Ask the Match)**, **Phase 08 (Release Rehearsal)**, and **Phase 09 (Installable Offline PWA & Timestamped Scorecard)**.
 
-## What exists in Phases 01–07
+## What exists in Phases 01–09
 
 - `GET /api/health` — liveness check returning exact HTTP 200 JSON `{"status":"ok"}` (independent of PostgreSQL).
 - `GET /api/ready` — readiness check running a bounded `SELECT 1` against PostgreSQL (200 `{"status":"ready"}` or sanitized 503).
@@ -28,8 +28,12 @@ This repository currently implements **Phase 01 (Foundation)**, **Phase 02 (Auth
 - `GET /ws?matchId=demo&since=42` — raw public read-only WebSocket (`ws`, no Socket.IO, no tokens in URL) streaming plain JSON `BallEventDto` frames identical to REST with ordered replay before live updates, origin allowlist (permitting originless clients), ping/pong heartbeat, slow-consumer `1013` isolation, unsolicited write `1008` rejection, and missed-callback SQL gap repair. Non-upgrade HTTP requests to `GET /ws` return JSON `404`.
 - Automatic background match simulator (`server/matches/scheduler.ts`) targeting **2.5s** between deliveries once the server starts (even if PostgreSQL becomes available after startup, with bounded backoff and no viewers required), using `SELECT ... FOR UPDATE` row locking and resuming cleanly with one overdue delivery after restart.
 - Mobile-first dark-stadium **Live Match Centre** (`client/src/features/match/`) showing the real `demo` match (`Deccan Comets vs Coastal Strikers`), visible `Simulated live` badge, sticky scoreboard, active crease sourced from snapshot refreshes, current over strip retaining extras, factual delivery feed, caught-up reconnect banner, stale/offline/retry/loading/empty states, polite coalesced screen-reader announcements, and reduced-motion support. Secondary **Account** and **Diagnostics** tabs stay mounted so tab switches never drop the WebSocket or in-memory auth session.
+- **Installable Offline PWA & Scorecard (Phase 09):**
+  - Production Web App Manifest (`client/public/manifest.webmanifest`) with original cricket-themed PNG icons (`192x192`, `512x512`, `512x512` maskable, `180x180` Apple touch icon).
+  - Workbox service worker (`vite-plugin-pwa`, `registerType: 'prompt'`, `clientsClaim: true`, `skipWaiting: false`) precaching static shell assets only, strictly excluding `/api/*` and `/ws` from navigation fallbacks and runtime caching (`runtimeCaching: []`), and prompting users with `<UpdateAvailable />` on new deployments without mid-match reloads.
+  - Bounded IndexedDB offline scorecard store (`client/src/features/offline/scorecardStorage.ts`) saving validated public match state and up to 36 recent balls asynchronously (zero tokens, passwords, emails, or private data), displaying `"You're offline. Showing the last saved score."` + `"Last updated at <time>"`, disabling online-only actions offline, and replaying missed balls contiguously on reconnect.
 
-Phase 08 (final deployment verification & walkthrough) has not been started.
+See [docs/PHASE_09.md](docs/PHASE_09.md) for PWA architecture, lifecycle, cache exclusions, installation steps, and browser testing details.
 
 ## Prerequisites
 
@@ -97,10 +101,11 @@ Phase 08 (final deployment verification & walkthrough) has not been started.
 | `npm run build` | Builds Vite client into `dist/client` and compiles server into `dist-server/`. |
 | `npm start` | Cross-platform launcher (`node scripts/start.mjs`) that forces `NODE_ENV=production`, checks built artifacts, respects an explicit `PORT`, and runs `dist-server/server/main.js` (no `tsx`). |
 | `npm run smoke` | Launches compiled production server on an ephemeral local port and verifies `/api/health`, `/api/ready`, `/`, built JS asset, SPA fallback, missing API/asset 404s, non-upgrade `GET /ws` JSON 404, real WS upgrade open, match/balls APIs, and unauthenticated simulate `401`. |
+| `npm run test:pwa` | Launches compiled production server against an isolated `TEST_DATABASE_URL` schema and runs 6 real-browser Playwright offline PWA scenarios (online install/SW control, offline refresh, missed-ball reconnect recovery, Cache Storage/IDB privacy audit, repeat transitions, and empty-storage offline state). |
 | `npm run test:ws-load` | Runs `scripts/ws-load-probe.mjs` (50 simultaneous raw `ws` clients × 30 consecutive live balls + 10-client reconnect mid-replay). Defaults to a self-hosted ephemeral local run on an isolated `krikbuzz_test` schema; pass `--url <baseUrl>` or `WS_LOAD_URL` for a staging target. |
 | `npm run test:ai-smoke` | Explicitly invoked low-volume live Groq moderation smoke (`scripts/moderation-smoke.mjs`: 1 benign + 1 abusive synthetic sample). Requires server-only `GROQ_API_KEY`; exits `2` cleanly if unconfigured. |
 | `npm run test:p7-ai-smoke` | Opt-in Phase 07 live Groq smoke (`scripts/phase07-ai-smoke.mjs`). Skips cleanly without `--live`; pass `--live` to run 3 synthetic commentary + 3 Ask intent calls. |
-| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase-08-Review.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
+| `npm run review:zip` | Creates and verifies a sanitized source-code review ZIP (`Krikbuzz-Live-Phase09.zip`) from an explicit allowlist, blocking `.env`, secrets, build outputs, `.git`, and prior archives. |
 
 Compiled migration execution (no `tsx`):
 
