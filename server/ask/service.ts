@@ -10,6 +10,23 @@ import {
   type AskIntent,
 } from './intents.js';
 
+// Only exact, unscoped questions can take this path. Statistics always come from SQL.
+const knownQuestions = new Map<string, AskIntent['intent']>([
+  ['what is the current score', 'score'],
+  ['who is top scorer', 'top_scorer'],
+  ['who is the top scorer', 'top_scorer'],
+  ['how many wickets have fallen', 'wickets'],
+  ['what is the run rate', 'run_rate'],
+  ['last completed over total', 'last_completed_over'],
+  ['how many sixes have been hit', 'sixes'],
+]);
+
+function knownQuestionIntent(question: string): AskIntent | undefined {
+  const key = question.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\s*\?$/, '');
+  const intent = knownQuestions.get(key);
+  return intent ? { intent, innings: null, playerName: null } : undefined;
+}
+
 export class AskUnavailableError extends Error {
   readonly reason: string;
   constructor(reason: string) {
@@ -340,15 +357,17 @@ export function createAskService(options: {
     }
 
     // No DB client is held across the LLM intent classification request.
-    const classified = await classifier.classify(question);
-    if (!classified.ok) {
-      throw new AskUnavailableError(classified.reason);
+    let intent = knownQuestionIntent(question);
+    if (!intent) {
+      const classified = await classifier.classify(question);
+      if (!classified.ok) throw new AskUnavailableError(classified.reason);
+      intent = classified.intent;
     }
 
     const client = await pool.connect();
     try {
       await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const answer = await answerIntentFromSnapshot(client, matchId, question, classified.intent);
+      const answer = await answerIntentFromSnapshot(client, matchId, question, intent);
       await client.query('COMMIT');
       return answer;
     } catch (error) {

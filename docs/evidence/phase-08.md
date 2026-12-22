@@ -108,3 +108,17 @@ Two isolated Chromium sessions at 360×800 and 1366×768 signed up and exchanged
   - `npm test -- --run` → `0` (**`8` files, `66/66` passed**)
   - `npm run build` → `0` (`dist/client` in `314ms`; `dist-server` compiled)
 - **Public hosting status:** No host selected or authorized yet; no paid resources provisioned, no push performed, no public deployment created. Exact hosting settings are ready in [docs/DEPLOYMENT.md](../DEPLOYMENT.md).
+
+## 21 December 2026 | Railway public checks
+
+Tested https://krikbuzz-live-production-1c822e07.up.railway.app after the migration fix. GET /, health, readiness, matches, demo balls, leaderboard and commentary returned HTTP 200. The leaderboard was empty. For sequences 3–32, all 30 lines were complete, with 11 fresh and 19 reused model lines.
+
+A read-only Python WebSocket probe used 50 clients for sequences 42–71. All 1,500 expected receipts arrived. No sequence gaps, duplicates or out-of-order frames were detected. REST confirmed that range. Maximum generation gap was 2.506 s. Median latency was 188 ms, p95 276 ms and maximum 411 ms rounded up. Measurements subtract server timestamps from client receipt time and have unverified clock offset. A separate socket with since=67 received 68 through 77 in order. No users, chat messages or predictions were created.
+
+Two top-scorer questions and one current-score question returned 503 ASK_UNAVAILABLE. A later response reported Aarav Rao at 63 through ball 90. Independent summation confirmed the total.
+
+## 22 December 2026 | Local quota mitigation
+
+Railway's agent reported Groq 429 responses between 14:50:35 and 14:51:36 UTC on 21 December. Concurrent commentary traffic is a plausible contributor. The agent reported no changes.
+
+Local build, typecheck, lint, smoke, 66 unit/contract and 32 isolated PostgreSQL integration tests passed. Expanded assertions cover exact shortcuts without provider calls, preserving qualifiers, a 12-second worker-wide cooldown, the minimum fresh-call interval and preserving attempts when deferred. Provider responses were simulated. The public results above predate this patch. Retest production after deployment.
