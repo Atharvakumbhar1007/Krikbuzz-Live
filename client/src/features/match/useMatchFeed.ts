@@ -13,12 +13,20 @@ import {
   type MatchSummaryDto,
 } from '../../../../shared/contracts';
 import {
+  createScorecardPersistenceQueue,
+  createScorecardStorage,
+  type ScorecardPersistenceQueue,
+  type ScorecardStorage,
+} from '../offline/scorecardStorage';
+import {
   applyIncomingBall,
   applySnapshotRefresh,
   bootstrapFromSnapshot,
   buildCaughtUpAnnouncement,
   createInitialMatchFeedState,
+  extractPersistableScorecard,
   RECENT_DISPLAY_WINDOW,
+  restoreFromOfflineSnapshot,
   type CaughtUpNotice,
   type MatchFeedState,
 } from './matchStore';
@@ -28,12 +36,16 @@ const BASE_RETRY_MS = 500;
 const MAX_RETRY_MS = 10000;
 const REPLAY_SETTLE_MS = 350;
 const SNAPSHOT_FALLBACK_MS = 1500;
+const FETCH_TIMEOUT_MS = 6000;
+const SYNC_STALL_MS = 8000;
+const SYNC_WATCHDOG_POLL_MS = 2000;
 
 export interface UseMatchFeedOptions {
   onLeaderboardEvent?: (event: LeaderboardEventDto) => void;
   onChatEvent?: (message: ChatMessageDto) => void;
   onCommentaryEvent?: (event: CommentaryEventDto) => void;
   onReconnected?: () => void;
+  storage?: ScorecardStorage;
 }
 
 function computeBackoffMs(attempt: number): number {
@@ -47,14 +59,27 @@ function buildWsUrl(matchId: string, since: number): string {
   return `${protocol}//${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${since}`;
 }
 
+function isLikelyNetworkFailure(error: unknown): boolean {
+  if (!navigator.onLine) {
+    return true;
+  }
+  if (error instanceof TypeError) {
+    return true;
+  }
+  if (error instanceof DOMException && error.name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
+
+const defaultScorecardStorage = createScorecardStorage();
+
 export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}) {
   const [state, setState] = useState<MatchFeedState>(() => createInitialMatchFeedState(matchId));
   const [retryToken, setRetryToken] = useState(0);
 
+  const storage = options.storage ?? defaultScorecardStorage;
   const stateRef = useRef(state);
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
 
   const onLeaderboardEventRef = useRef(options.onLeaderboardEvent);
   useEffect(() => {
@@ -85,6 +110,40 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
     refreshSnapshotRef.current?.();
   }, []);
 
+  // Coordinate asynchronous persistence via a non-starving queue so cancelled React
+  // effects or transient write errors never falsely suppress future saves.
+  const persistenceQueueRef = useRef<ScorecardPersistenceQueue | null>(null);
+  const pendingAuthoritativeReplaceRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const queue = createScorecardPersistenceQueue(storage);
+    persistenceQueueRef.current = queue;
+    return () => {
+      if (persistenceQueueRef.current === queue) {
+        persistenceQueueRef.current = null;
+      }
+      queue.dispose();
+    };
+  }, [storage]);
+
+  useEffect(() => {
+    const queue = persistenceQueueRef.current;
+    if (!queue) {
+      return;
+    }
+    const candidate = extractPersistableScorecard(
+      state,
+      pendingAuthoritativeReplaceRef.current,
+    );
+    if (!candidate) {
+      return;
+    }
+    if (pendingAuthoritativeReplaceRef.current) {
+      pendingAuthoritativeReplaceRef.current = false;
+    }
+    queue.enqueue(candidate);
+  }, [state]);
+
   useEffect(() => {
     let disposed = false;
     let activeSocket: WebSocket | null = null;
@@ -93,10 +152,14 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
     let reconnectTimer: number | null = null;
     let replaySettleTimer: number | null = null;
     let snapshotFallbackTimer: number | null = null;
+    let syncWatchdogTimer: number | null = null;
     let reconnectAttempts = 0;
     let hasConnectedOnce = false;
     let reconnectingBatch: CaughtUpNotice | null = null;
     let expectingReplay = false;
+    let syncTargetSeq = 0;
+    let lastSyncProgressAtMs = Date.now();
+    let reconnectNotifiedForCurrentSync = false;
     let snapshotRefreshInFlight = false;
     let snapshotRefreshQueued = false;
 
@@ -121,7 +184,15 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       }
     };
 
+    const clearSyncWatchdog = () => {
+      if (syncWatchdogTimer !== null) {
+        window.clearInterval(syncWatchdogTimer);
+        syncWatchdogTimer = null;
+      }
+    };
+
     const closeSocket = () => {
+      clearSyncWatchdog();
       if (activeSocket) {
         const sock = activeSocket;
         activeSocket = null;
@@ -139,35 +210,94 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       if (disposed) {
         return;
       }
-      setState((prev) => {
-        const next = updater(prev);
-        stateRef.current = next;
-        return next;
+      const next = updater(stateRef.current);
+      stateRef.current = next;
+      setState(next);
+    };
+
+    const restorePromise = storage
+      .loadScorecard(matchId)
+      .then((loadResult) => {
+        if (disposed) {
+          return;
+        }
+        if (loadResult.status === 'ok') {
+          commitState((prev) => restoreFromOfflineSnapshot(prev, loadResult.snapshot));
+        } else {
+          commitState((prev) =>
+            prev.offlineRestoreChecked ? prev : { ...prev, offlineRestoreChecked: true },
+          );
+        }
+      })
+      .catch(() => {
+        if (!disposed) {
+          commitState((prev) =>
+            prev.offlineRestoreChecked ? prev : { ...prev, offlineRestoreChecked: true },
+          );
+        }
       });
+
+    const notifyReconnectedOnce = () => {
+      if (!reconnectNotifiedForCurrentSync) {
+        reconnectNotifiedForCurrentSync = true;
+        onReconnectedRef.current?.();
+      }
     };
 
     const flushReplayNotice = () => {
       clearReplaySettleTimer();
-      if (!reconnectingBatch || disposed) {
+      if (disposed) {
         return;
       }
       const notice = reconnectingBatch;
       reconnectingBatch = null;
       expectingReplay = false;
-      commitState((prev) => ({
-        ...prev,
-        caughtUpNotice: notice,
-        announcement: buildCaughtUpAnnouncement(notice, prev.displayScore),
-      }));
+      commitState((prev) => {
+        const readyForLive =
+          activeSocket !== null &&
+          activeSocket.readyState === WebSocket.OPEN &&
+          prev.lastContiguousSeq >= syncTargetSeq;
+        return {
+          ...prev,
+          connectionStatus: readyForLive ? 'live' : prev.connectionStatus,
+          hasAuthoritativeSync: readyForLive ? true : prev.hasAuthoritativeSync,
+          isOfflineSnapshot: readyForLive ? false : prev.isOfflineSnapshot,
+          caughtUpNotice: notice ?? prev.caughtUpNotice,
+          resyncedNotice: notice ? null : prev.resyncedNotice,
+          announcement: notice
+            ? buildCaughtUpAnnouncement(notice, prev.displayScore)
+            : prev.announcement,
+        };
+      });
+    };
+
+    const fetchWithTimeout = async (
+      url: string,
+      parentSignal: AbortSignal,
+    ): Promise<Response> => {
+      const timeoutController = new AbortController();
+      const onParentAbort = () => timeoutController.abort();
+      if (parentSignal.aborted) {
+        timeoutController.abort();
+      } else {
+        parentSignal.addEventListener('abort', onParentAbort, { once: true });
+      }
+      const timer = window.setTimeout(() => timeoutController.abort(), FETCH_TIMEOUT_MS);
+      try {
+        return await fetch(url, {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+          signal: timeoutController.signal,
+        });
+      } finally {
+        window.clearTimeout(timer);
+        parentSignal.removeEventListener('abort', onParentAbort);
+      }
     };
 
     const fetchDemoMatch = async (signal: AbortSignal): Promise<MatchSummaryDto | null> => {
-      const res = await fetch('/api/matches', {
-        method: 'GET',
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-        signal,
-      });
+      const res = await fetchWithTimeout('/api/matches', signal);
       if (!res.ok) {
         throw new Error(`Match snapshot returned HTTP ${res.status}`);
       }
@@ -229,7 +359,7 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       }, SNAPSHOT_FALLBACK_MS);
     };
 
-    const scheduleReconnect = (fromBootstrap: boolean) => {
+    const scheduleReconnect = (fromBootstrap: boolean, likelyOffline: boolean) => {
       if (disposed || reconnectTimer !== null) {
         return;
       }
@@ -237,7 +367,8 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
         commitState((prev) => ({
           ...prev,
           connectionStatus: 'offline',
-          announcement: 'You are offline. Waiting for connection to return.',
+          error: null,
+          announcement: 'You are offline. Showing the last saved score.',
         }));
         return;
       }
@@ -245,25 +376,32 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       const delay = computeBackoffMs(reconnectAttempts);
       reconnectAttempts += 1;
 
-      commitState((prev) => ({
-        ...prev,
-        connectionStatus: fromBootstrap ? 'unavailable' : 'reconnecting',
-      }));
+      commitState((prev) => {
+        const hasSavedMatch = prev.match !== null;
+        const nextStatus = likelyOffline
+          ? 'offline'
+          : fromBootstrap && !hasSavedMatch
+            ? 'unavailable'
+            : hasSavedMatch && prev.connectionStatus === 'offline'
+              ? 'offline'
+              : 'reconnecting';
+        return {
+          ...prev,
+          connectionStatus: nextStatus,
+          error: nextStatus === 'offline' ? null : prev.error,
+        };
+      });
 
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
         if (disposed) {
           return;
         }
-        if (fromBootstrap || !stateRef.current.hasBootstrapped) {
-          void bootstrap();
-        } else {
-          connectSocket(stateRef.current.lastContiguousSeq, true);
-        }
+        void reconcileAndConnect(false, stateRef.current.connectionStatus === 'offline');
       }, delay);
     };
 
-    const connectSocket = (since: number, isReconnect: boolean) => {
+    const connectSocket = (since: number, isReconnect: boolean, targetSeq: number) => {
       if (disposed) {
         return;
       }
@@ -271,11 +409,20 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       closeSocket();
 
       if (!navigator.onLine) {
-        commitState((prev) => ({ ...prev, connectionStatus: 'offline' }));
+        commitState((prev) => ({
+          ...prev,
+          connectionStatus: 'offline',
+          error: null,
+        }));
         return;
       }
 
       expectingReplay = isReconnect;
+      syncTargetSeq = targetSeq;
+      reconnectingBatch = null;
+      reconnectNotifiedForCurrentSync = false;
+      lastSyncProgressAtMs = Date.now();
+
       commitState((prev) => ({
         ...prev,
         connectionStatus: isReconnect ? 'reconnecting' : 'connecting',
@@ -289,22 +436,51 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
         if (disposed || activeSocket !== socket) {
           return;
         }
-        const wasReconnect = hasConnectedOnce;
+        const wasReconnect = hasConnectedOnce || stateRef.current.isOfflineSnapshot;
         hasConnectedOnce = true;
         reconnectAttempts = 0;
+        lastSyncProgressAtMs = Date.now();
 
-        commitState((prev) => ({
-          ...prev,
-          connectionStatus: 'live',
-          error: null,
-          lastDeliveryAtMs: prev.lastDeliveryAtMs ?? Date.now(),
-        }));
+        const current = stateRef.current;
+        const alreadyCaughtUp = current.lastContiguousSeq >= syncTargetSeq;
 
-        if (wasReconnect) {
-          void refreshSnapshot();
-          onReconnectedRef.current?.();
-          clearReplaySettleTimer();
-          replaySettleTimer = window.setTimeout(flushReplayNotice, REPLAY_SETTLE_MS);
+        if (!wasReconnect || alreadyCaughtUp) {
+          expectingReplay = false;
+          commitState((prev) => ({
+            ...prev,
+            connectionStatus: 'live',
+            hasAuthoritativeSync: true,
+            isOfflineSnapshot: false,
+            error: null,
+            lastDeliveryAtMs: prev.lastDeliveryAtMs ?? Date.now(),
+          }));
+          if (wasReconnect) {
+            notifyReconnectedOnce();
+            void refreshSnapshot();
+          }
+        } else {
+          // Stay in 'reconnecting' until missed balls up to syncTargetSeq finish replaying.
+          commitState((prev) => ({
+            ...prev,
+            connectionStatus: 'reconnecting',
+            error: null,
+          }));
+          clearSyncWatchdog();
+          // Progress-aware inactivity watchdog: healthy long replays never time out while advancing.
+          syncWatchdogTimer = window.setInterval(() => {
+            if (disposed || activeSocket !== socket) {
+              clearSyncWatchdog();
+              return;
+            }
+            if (stateRef.current.lastContiguousSeq >= syncTargetSeq) {
+              clearSyncWatchdog();
+              return;
+            }
+            if (Date.now() - lastSyncProgressAtMs >= SYNC_STALL_MS) {
+              clearSyncWatchdog();
+              void reconcileAndConnect(true);
+            }
+          }, SYNC_WATCHDOG_POLL_MS);
         }
       };
 
@@ -373,7 +549,7 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
           return;
         }
         const ball = parsed.data;
-        const isReplayed = expectingReplay && replaySettleTimer !== null;
+        const isReplayed = expectingReplay && ball.seq <= syncTargetSeq;
 
         const outcome = applyIncomingBall(stateRef.current, ball, {
           isReplayed,
@@ -388,9 +564,13 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
           // Immediately reopen from last contiguous sequence on any detected gap.
           clearReplaySettleTimer();
           closeSocket();
-          connectSocket(outcome.resumeFromSeq, true);
+          connectSocket(outcome.resumeFromSeq, true, Math.max(syncTargetSeq, ball.seq));
           return;
         }
+
+        lastSyncProgressAtMs = Date.now();
+        let nextState = outcome.state;
+        let finishedSyncNow = false;
 
         if (isReplayed) {
           const prevBatch = reconnectingBatch;
@@ -407,13 +587,39 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
                 fromSeq: ball.seq,
                 toSeq: ball.seq,
               };
+
+          if (ball.seq >= syncTargetSeq) {
+            clearSyncWatchdog();
+            finishedSyncNow = true;
+            nextState = {
+              ...nextState,
+              connectionStatus: 'live',
+              hasAuthoritativeSync: true,
+              isOfflineSnapshot: false,
+              resyncedNotice: null,
+            };
+          }
           clearReplaySettleTimer();
           replaySettleTimer = window.setTimeout(flushReplayNotice, REPLAY_SETTLE_MS);
         } else {
           expectingReplay = false;
+          if (nextState.connectionStatus === 'reconnecting' && ball.seq >= syncTargetSeq) {
+            clearSyncWatchdog();
+            finishedSyncNow = true;
+            nextState = {
+              ...nextState,
+              connectionStatus: 'live',
+              hasAuthoritativeSync: true,
+              isOfflineSnapshot: false,
+              resyncedNotice: null,
+            };
+          }
         }
 
-        commitState(() => outcome.state);
+        commitState(() => nextState);
+        if (finishedSyncNow) {
+          notifyReconnectedOnce();
+        }
         if (outcome.action === 'applied' && outcome.shouldRefreshSnapshot && !isReplayed) {
           // Primary live snapshot updates arrive via match_summary WS event; fallback only if delayed.
           scheduleSnapshotFallback();
@@ -425,13 +631,14 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
           return;
         }
         activeSocket = null;
+        clearSyncWatchdog();
         clearReplaySettleTimer();
-        // If server rejected cursor with policy code (1008), bootstrap afresh from REST.
+        // If server rejected cursor with policy code (1008), run full authoritative reconcile.
         if (event.code === 1008) {
-          void bootstrap();
+          void reconcileAndConnect(true);
           return;
         }
-        scheduleReconnect(false);
+        scheduleReconnect(false, !navigator.onLine);
       };
 
       socket.onerror = () => {
@@ -442,7 +649,50 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       };
     };
 
-    const bootstrap = async () => {
+    const bootstrapWithMatch = async (
+      demo: MatchSummaryDto,
+      controller: AbortController,
+      resyncedFromIncompatibleCursor = false,
+    ) => {
+      const windowStart = Math.max(0, demo.lastSeq - RECENT_DISPLAY_WINDOW);
+      let recentBalls = [] as ReturnType<typeof ballsResponseSchema.parse>['balls'];
+      if (demo.lastSeq > 0) {
+        const historyRes = await fetchWithTimeout(
+          `/api/matches/${encodeURIComponent(matchId)}/balls?since=${windowStart}`,
+          controller.signal,
+        );
+        if (historyRes.ok) {
+          const parsedHistory = ballsResponseSchema.safeParse(await historyRes.json());
+          if (parsedHistory.success) {
+            recentBalls = parsedHistory.data.balls;
+          }
+        }
+      }
+
+      if (disposed || activeFetchController !== controller) {
+        return;
+      }
+
+      pendingAuthoritativeReplaceRef.current = true;
+      commitState((prev) => {
+        const bootstrapped = bootstrapFromSnapshot(prev, demo, recentBalls);
+        if (!resyncedFromIncompatibleCursor) {
+          return bootstrapped;
+        }
+        return {
+          ...bootstrapped,
+          caughtUpNotice: null,
+          resyncedNotice: { toSeq: demo.lastSeq },
+          announcement: `${bootstrapped.announcement} Latest match state restored from server.`,
+        };
+      });
+      connectSocket(demo.lastSeq, false, demo.lastSeq);
+      if (resyncedFromIncompatibleCursor) {
+        notifyReconnectedOnce();
+      }
+    };
+
+    async function reconcileAndConnect(forceFullBootstrap = false, quietRetry = false) {
       if (disposed) {
         return;
       }
@@ -452,10 +702,18 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       activeFetchController?.abort();
 
       if (!navigator.onLine) {
+        await restorePromise;
+        if (disposed) {
+          return;
+        }
         commitState((prev) => ({
           ...prev,
           connectionStatus: 'offline',
-          error: 'No internet connection. Reconnect to resume live updates.',
+          error: null,
+          offlineRestoreChecked: true,
+          announcement: prev.match
+            ? "You're offline. Showing the last saved score."
+            : 'No saved match is available yet. Connect to the internet to load the latest score.',
         }));
         return;
       }
@@ -463,11 +721,16 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       const controller = new AbortController();
       activeFetchController = controller;
 
-      commitState((prev) => ({
-        ...prev,
-        connectionStatus: prev.hasBootstrapped ? 'reconnecting' : 'loading',
-        error: null,
-      }));
+      if (!quietRetry) {
+        commitState((prev) => ({
+          ...prev,
+          connectionStatus:
+            prev.hasBootstrapped || prev.isOfflineSnapshot || hasConnectedOnce
+              ? 'reconnecting'
+              : 'loading',
+          error: null,
+        }));
+      }
 
       try {
         const demo = await fetchDemoMatch(controller.signal);
@@ -478,51 +741,70 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
           throw new Error('Match demo is not available.');
         }
 
-        const windowStart = Math.max(0, demo.lastSeq - RECENT_DISPLAY_WINDOW);
-        let recentBalls = [] as ReturnType<typeof ballsResponseSchema.parse>['balls'];
-        if (demo.lastSeq > 0) {
-          const historyRes = await fetch(
-            `/api/matches/${encodeURIComponent(matchId)}/balls?since=${windowStart}`,
-            {
-              method: 'GET',
-              cache: 'no-store',
-              headers: { Accept: 'application/json' },
-              signal: controller.signal,
-            },
-          );
-          if (historyRes.ok) {
-            const parsedHistory = ballsResponseSchema.safeParse(await historyRes.json());
-            if (parsedHistory.success) {
-              recentBalls = parsedHistory.data.balls;
-            }
-          }
-        }
-
+        // Wait for any initial IndexedDB read so stateRef reflects cached cursor before deciding replay.
+        await restorePromise;
         if (disposed || activeFetchController !== controller) {
           return;
         }
 
-        commitState((prev) => bootstrapFromSnapshot(prev, demo, recentBalls));
-        connectSocket(demo.lastSeq, hasConnectedOnce);
+        const current = stateRef.current;
+        const localSeq = current.lastContiguousSeq;
+        const localMatch = current.match;
+        const canAttemptReplay =
+          !forceFullBootstrap &&
+          localMatch !== null &&
+          (current.hasAuthoritativeSync || current.isOfflineSnapshot) &&
+          Number.isSafeInteger(localSeq) &&
+          localSeq >= 0 &&
+          localSeq <= demo.lastSeq;
+
+        if (!canAttemptReplay) {
+          const hadPriorState = localMatch !== null;
+          await bootstrapWithMatch(demo, controller, hadPriorState);
+          return;
+        }
+
+        if (localSeq === demo.lastSeq) {
+          if (localMatch.cycle !== demo.cycle || localMatch.innings !== demo.innings) {
+            await bootstrapWithMatch(demo, controller, true);
+            return;
+          }
+          commitState((prev) => applySnapshotRefresh(prev, demo));
+          connectSocket(localSeq, current.isOfflineSnapshot || hasConnectedOnce, demo.lastSeq);
+          return;
+        }
+
+        // Recover every missed delivery in order from localSeq up to demo.lastSeq via WebSocket replay,
+        // regardless of gap size (> 120 balls included).
+        commitState((prev) => applySnapshotRefresh(prev, demo));
+        connectSocket(localSeq, true, demo.lastSeq);
       } catch (error) {
         if (disposed || activeFetchController !== controller) {
           return;
         }
+        await restorePromise;
+        if (disposed || activeFetchController !== controller) {
+          return;
+        }
+        const likelyOffline = isLikelyNetworkFailure(error);
         const message =
           error instanceof Error ? error.message : 'Unable to load match data.';
         commitState((prev) => ({
           ...prev,
-          connectionStatus: 'unavailable',
-          error: message,
-          announcement: 'Unable to load match data. Use Retry to reconnect.',
+          connectionStatus: likelyOffline || prev.match !== null ? 'offline' : 'unavailable',
+          error: likelyOffline || prev.match !== null ? null : message,
+          offlineRestoreChecked: true,
+          announcement: prev.match
+            ? "You're offline. Showing the last saved score."
+            : 'Unable to load match data. Use Retry to reconnect.',
         }));
-        scheduleReconnect(true);
+        scheduleReconnect(!stateRef.current.hasBootstrapped, likelyOffline);
       } finally {
         if (activeFetchController === controller) {
           activeFetchController = null;
         }
       }
-    };
+    }
 
     const handleOnline = () => {
       if (disposed) {
@@ -530,11 +812,7 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       }
       reconnectAttempts = 0;
       clearReconnectTimer();
-      if (!stateRef.current.hasBootstrapped) {
-        void bootstrap();
-      } else {
-        connectSocket(stateRef.current.lastContiguousSeq, true);
-      }
+      void reconcileAndConnect();
     };
 
     const handleOffline = () => {
@@ -543,11 +821,15 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       }
       clearReconnectTimer();
       clearReplaySettleTimer();
+      activeFetchController?.abort();
       closeSocket();
       commitState((prev) => ({
         ...prev,
         connectionStatus: 'offline',
-        announcement: 'Connection lost. Waiting for network to return.',
+        error: null,
+        announcement: prev.match
+          ? "You're offline. Showing the last saved score."
+          : 'Connection lost. Waiting for network to return.',
       }));
     };
 
@@ -572,7 +854,7 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
-    void bootstrap();
+    void reconcileAndConnect();
 
     return () => {
       disposed = true;
@@ -582,12 +864,13 @@ export function useMatchFeed(matchId = 'demo', options: UseMatchFeedOptions = {}
       clearReconnectTimer();
       clearReplaySettleTimer();
       clearSnapshotFallbackTimer();
+      clearSyncWatchdog();
       refreshSnapshotRef.current = null;
       activeFetchController?.abort();
       snapshotRefreshController?.abort();
       closeSocket();
     };
-  }, [matchId, retryToken]);
+  }, [matchId, retryToken, storage]);
 
   return { state, retry: manualRetry, refreshMatchSnapshot };
 }

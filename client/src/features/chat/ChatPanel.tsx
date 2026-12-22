@@ -247,9 +247,16 @@ export function ChatPanel({
       {!session ? (
         <div className={styles.signInBox}>
           <p className={styles.signInText}>
-            Chat is open to read. Sign in to join the conversation.
+            {isConnectionReady
+              ? 'Chat is open to read. Sign in to join the conversation.'
+              : 'Sending chat messages requires a live internet connection and is unavailable while offline or syncing.'}
           </p>
-          <button type="button" className={styles.primaryButton} onClick={onSignInRequested}>
+          <button
+            type="button"
+            className={styles.primaryButton}
+            disabled={!isConnectionReady}
+            onClick={onSignInRequested}
+          >
             Sign in to chat
           </button>
         </div>

@@ -19,6 +19,7 @@
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node scripts/start.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "test:pwa": "node scripts/phase09-pwa-smoke.mjs",
     "test:ws-load": "node scripts/ws-load-probe.mjs",
     "test:ai-smoke": "node scripts/moderation-smoke.mjs",
     "test:p7-ai-smoke": "node scripts/phase07-ai-smoke.mjs",
@@ -45,11 +46,14 @@
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "eslint-plugin-react-refresh": "0.5.8",
+    "fake-indexeddb": "^6.2.9",
     "globals": "17.15.0",
+    "playwright-core": "^1.66.1",
     "tsx": "4.23.16",
     "typescript": "5.9.3",
     "typescript-eslint": "8.76.0",
     "vite": "8.4.4",
+    "vite-plugin-pwa": "^2.0.0",
     "vitest": "5.1.2"
   }
 }

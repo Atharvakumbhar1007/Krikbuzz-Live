@@ -6,6 +6,9 @@ import {
   MatchCentre,
   type MatchDiagnosticsSnapshot,
 } from './features/match/MatchCentre';
+import { InstallAppButton } from './features/pwa/InstallAppButton';
+import { registerPwa } from './features/pwa/registerPwa';
+import { UpdateAvailable } from './features/pwa/UpdateAvailable';
 import {
   createHealthChecker,
   type ConnectionState,
@@ -62,6 +65,12 @@ function AppShell({
     httpStatus: null,
   });
   const [matchDiag, setMatchDiag] = useState<MatchDiagnosticsSnapshot | null>(null);
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [updateReady, setUpdateReady] = useState(false);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const applyUpdateRef = useRef<(() => void) | null>(null);
   const checkerRef = useRef<HealthChecker | null>(null);
 
   const handleRetry = useCallback(() => {
@@ -73,6 +82,19 @@ function AppShell({
   }, []);
 
   useEffect(() => {
+    const onOnline = () => setBrowserOnline(true);
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const pwaHandle = registerPwa({
+      onNeedRefresh: (applyUpdate) => {
+        applyUpdateRef.current = applyUpdate;
+        setUpdateReady(true);
+        setUpdateDismissed(false);
+      },
+    });
+
     const checker = createHealthChecker({
       timeoutMs: REQUEST_TIMEOUT_MS,
       onUpdate: setSnapshot,
@@ -81,12 +103,18 @@ function AppShell({
     void checker.check({ emitChecking: false });
 
     return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      pwaHandle.cleanup();
       if (checkerRef.current === checker) {
         checkerRef.current = null;
       }
       checker.dispose();
     };
   }, []);
+
+  const isAppOffline =
+    !browserOnline || matchDiag?.connectionStatus === 'offline';
 
   const statusCopy = getStatusCopy(snapshot.state);
 
@@ -97,25 +125,29 @@ function AppShell({
       </a>
 
       <header className={styles.header}>
-        <div className={styles.brand}>
-          <svg
-            className={styles.logoMark}
-            viewBox="0 0 40 40"
-            width="36"
-            height="36"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <rect width="40" height="40" rx="10" fill="#13382b" />
-            <path d="M13 30V13M20 30V11M27 30V13" stroke="#e8dcc0" strokeWidth="2.4" strokeLinecap="round" />
-            <path d="M12 12.5H20M20 12.5H28" stroke="#f4f1e8" strokeWidth="2" strokeLinecap="round" />
-            <circle cx="29.5" cy="26.5" r="6.2" fill="#d44545" stroke="#0b1f18" strokeWidth="1.5" />
-            <path d="M25.6 22.8L33.2 30.2" stroke="#f7f4ec" strokeWidth="1.2" strokeDasharray="1.8 1.6" strokeLinecap="round" />
-          </svg>
-          <div>
-            <h1 className={styles.wordmark}>Krikbuzz Live</h1>
-            <p className={styles.edition}>Deccan Comets vs Coastal Strikers</p>
+        <div className={styles.brandRow}>
+          <div className={styles.brand}>
+            <svg
+              className={styles.logoMark}
+              viewBox="0 0 40 40"
+              width="36"
+              height="36"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <rect width="40" height="40" rx="10" fill="#13382b" />
+              <path d="M13 30V13M20 30V11M27 30V13" stroke="#e8dcc0" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M12 12.5H20M20 12.5H28" stroke="#f4f1e8" strokeWidth="2" strokeLinecap="round" />
+              <circle cx="29.5" cy="26.5" r="6.2" fill="#d44545" stroke="#0b1f18" strokeWidth="1.5" />
+              <path d="M25.6 22.8L33.2 30.2" stroke="#f7f4ec" strokeWidth="1.2" strokeDasharray="1.8 1.6" strokeLinecap="round" />
+            </svg>
+            <div>
+              <h1 className={styles.wordmark}>Krikbuzz Live</h1>
+              <p className={styles.edition}>Deccan Comets vs Coastal Strikers</p>
+            </div>
           </div>
+
+          <InstallAppButton />
         </div>
 
         <nav className={styles.nav} aria-label="Primary navigation">
@@ -147,13 +179,22 @@ function AppShell({
       </header>
 
       <main id="main-content" className={styles.main}>
+        <UpdateAvailable
+          visible={updateReady && !updateDismissed}
+          onRefresh={() => applyUpdateRef.current?.()}
+          onDismiss={() => setUpdateDismissed(true)}
+        />
+
         {/* Keep views mounted so switching tabs never drops an active WebSocket or in-memory session. */}
         <div hidden={view !== 'match'}>
           <MatchCentre onDiagnosticsChange={handleDiagnosticsChange} />
         </div>
 
         <div hidden={view !== 'account'} className={styles.narrowSection}>
-          <AuthPanel onAuthenticated={() => setView('match')} />
+          <AuthPanel
+            isOffline={isAppOffline}
+            onAuthenticated={() => setView('match')}
+          />
         </div>
 
         <div hidden={view !== 'status'} className={`${styles.stack} ${styles.narrowSection}`}>
@@ -261,14 +302,14 @@ function AppShell({
 
           <section className={styles.notePanel} aria-labelledby="scope-heading">
             <h2 id="scope-heading" className={styles.noteHeading}>
-              Current Phase 07 scope
+              Current Phase 09 scope
             </h2>
             <p className={styles.noteText}>
-              Real-time WebSocket match centre, missed-ball replay, over predictions with atomic
-              locking, automatic over settlement, live leaderboard, moderated fan chat (rolling
-              5 messages / 10s), background AI ball commentary with delivery-only validation and
-              finite variant caching, database-grounded Ask the Match assistant, authentication,
-              and PostgreSQL persistence are active.
+              Installable Progressive Web App with offline-ready application shell, bounded
+              IndexedDB scorecard persistence, offline/syncing/live indicators, ordered
+              missed-ball replay on reconnect, over predictions, moderated fan chat, AI ball
+              commentary, database-grounded Ask the Match assistant, authentication, and
+              PostgreSQL persistence.
             </p>
           </section>
         </div>

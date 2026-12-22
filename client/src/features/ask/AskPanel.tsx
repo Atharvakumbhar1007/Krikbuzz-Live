@@ -3,6 +3,7 @@ import {
   countUnicodeCodePoints,
   MAX_ASK_CODE_POINTS,
 } from '../../../../shared/contracts';
+import type { MatchConnectionStatus } from '../match/matchStore';
 import styles from './AskPanel.module.css';
 
 const SHORTCUTS = [
@@ -22,6 +23,7 @@ export interface AskPanelProps {
   loading: boolean;
   error: string | null;
   cooldownSeconds: number;
+  connectionStatus?: MatchConnectionStatus;
   onQuestionChange: (val: string) => void;
   onAsk: (question: string) => Promise<void>;
   onRetry: () => void;
@@ -35,6 +37,7 @@ export function AskPanel({
   loading,
   error,
   cooldownSeconds,
+  connectionStatus = 'live',
   onQuestionChange,
   onAsk,
   onRetry,
@@ -43,7 +46,16 @@ export function AskPanel({
   const inputId = useId();
   const count = countUnicodeCodePoints(question);
   const overLimit = count > MAX_ASK_CODE_POINTS;
-  const canSubmit = !loading && cooldownSeconds === 0 && question.trim().length > 0 && !overLimit;
+  const isOfflineOrDisconnected =
+    connectionStatus === 'offline' ||
+    connectionStatus === 'reconnecting' ||
+    connectionStatus === 'unavailable';
+  const canSubmit =
+    !isOfflineOrDisconnected &&
+    !loading &&
+    cooldownSeconds === 0 &&
+    question.trim().length > 0 &&
+    !overLimit;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -70,7 +82,7 @@ export function AskPanel({
             key={prompt}
             type="button"
             className={styles.shortcutButton}
-            disabled={loading || cooldownSeconds > 0}
+            disabled={isOfflineOrDisconnected || loading || cooldownSeconds > 0}
             onClick={() => {
               void onAsk(prompt);
             }}
@@ -88,8 +100,12 @@ export function AskPanel({
           id={inputId}
           type="text"
           value={question}
-          disabled={loading}
-          placeholder="Ask about score, top scorer, wickets, run rate…"
+          disabled={isOfflineOrDisconnected || loading}
+          placeholder={
+            isOfflineOrDisconnected
+              ? 'Offline — reconnect to ask live match questions'
+              : 'Ask about score, top scorer, wickets, run rate…'
+          }
           onChange={(e) => onQuestionChange(e.target.value)}
           className={styles.input}
           aria-invalid={overLimit ? true : undefined}
@@ -104,6 +120,16 @@ export function AskPanel({
           </button>
         </div>
       </form>
+
+      {isOfflineOrDisconnected && (
+        <p className={styles.lead} role="status">
+          {connectionStatus === 'offline'
+            ? "You're offline. Ask the Match requires an internet connection and is unavailable while offline."
+            : connectionStatus === 'reconnecting'
+              ? 'Syncing with match server… Ask the Match will re-enable once connected.'
+              : 'Match server unreachable. Ask the Match is unavailable until connection returns.'}
+        </p>
+      )}
 
       {loading && (
         <div className={styles.answerBox} role="status" aria-live="polite">

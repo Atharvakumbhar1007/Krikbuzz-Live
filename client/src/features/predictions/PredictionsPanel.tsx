@@ -107,10 +107,16 @@ export function PredictionsPanel({
       ) : !session ? (
         <div className={styles.signInBox}>
           <p className={styles.signInText}>
-            Innings {nextPredictable.innings}, Over {nextPredictable.over} is open. Sign in to
-            lock in your call and climb the live leaderboard.
+            {isConnectionReady
+              ? `Innings ${nextPredictable.innings}, Over ${nextPredictable.over} is open. Sign in to lock in your call and climb the live leaderboard.`
+              : 'Predictions require a live internet connection and are unavailable while offline or syncing.'}
           </p>
-          <button type="button" className={styles.primaryButton} onClick={onSignInRequested}>
+          <button
+            type="button"
+            className={styles.primaryButton}
+            disabled={!isConnectionReady}
+            onClick={onSignInRequested}
+          >
             Sign in to predict
           </button>
         </div>

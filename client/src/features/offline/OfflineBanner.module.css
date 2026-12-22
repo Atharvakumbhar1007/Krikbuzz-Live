@@ -1,0 +1,81 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.75rem;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-primary);
+}
+
+.banner[data-tone='offline'] {
+  border-color: #d4ab46;
+  background-color: rgba(58, 46, 15, 0.92);
+  color: #ffedb8;
+}
+
+.banner[data-tone='syncing'] {
+  border-color: #39b980;
+  background-color: rgba(15, 54, 39, 0.92);
+  color: #c2f7df;
+}
+
+.banner[data-tone='empty'] {
+  border-color: var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.banner[data-tone='error'] {
+  border-color: #ef5a63;
+  background-color: #3d161b;
+  color: #ffd7da;
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.headline {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.timestamp {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--accent-pitch);
+  font-variant-numeric: tabular-nums;
+}
+
+.retryButton {
+  min-height: 2.5rem;
+  padding: 0.45rem 1rem;
+  border-radius: 0.55rem;
+  border: 1.5px solid var(--accent-pitch);
+  background-color: var(--accent-pitch);
+  color: #0b1c15;
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.retryButton:hover {
+  background-color: #f4ead1;
+}
+
+.retryButton:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}

@@ -4,9 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase-08-Review.zip');
+const outputZipPath = path.join(rootDir, 'Krikbuzz-Live-Phase09.2.zip');
 
-// Explicit allowlist of reviewed Phase 01–08 files.
+// Explicit allowlist of reviewed Phase 01–09 files.
 const ALLOWLIST = [
   '.env.example',
   '.gitattributes',
@@ -16,6 +16,11 @@ const ALLOWLIST = [
   'PROJECT_CONTEXT.md',
   'README.md',
   'client/index.html',
+  'client/public/icons/apple-touch-icon.png',
+  'client/public/icons/icon-192.png',
+  'client/public/icons/icon-512.png',
+  'client/public/icons/maskable-512.png',
+  'client/public/manifest.webmanifest',
   'client/src/App.module.css',
   'client/src/App.tsx',
   'client/src/features/ask/AskPanel.module.css',
@@ -38,11 +43,20 @@ const ALLOWLIST = [
   'client/src/features/match/MatchCentre.tsx',
   'client/src/features/match/matchStore.ts',
   'client/src/features/match/useMatchFeed.ts',
+  'client/src/features/offline/OfflineBanner.module.css',
+  'client/src/features/offline/OfflineBanner.tsx',
+  'client/src/features/offline/offlineTypes.ts',
+  'client/src/features/offline/scorecardStorage.ts',
   'client/src/features/predictions/LeaderboardPanel.tsx',
   'client/src/features/predictions/Predictions.module.css',
   'client/src/features/predictions/PredictionsPanel.tsx',
   'client/src/features/predictions/predictionsClient.ts',
   'client/src/features/predictions/usePredictions.ts',
+  'client/src/features/pwa/InstallAppButton.tsx',
+  'client/src/features/pwa/Pwa.module.css',
+  'client/src/features/pwa/UpdateAvailable.tsx',
+  'client/src/features/pwa/registerPwa.ts',
+  'client/src/features/pwa/useInstallPrompt.ts',
   'client/src/healthClient.ts',
   'client/src/main.tsx',
   'compose.yaml',
@@ -54,6 +68,7 @@ const ALLOWLIST = [
   'docs/PHASE_05.md',
   'docs/PHASE_06.md',
   'docs/PHASE_07.md',
+  'docs/PHASE_09.md',
   'docs/evidence/phase-01.md',
   'docs/evidence/phase-02.md',
   'docs/evidence/phase-03.md',
@@ -62,6 +77,7 @@ const ALLOWLIST = [
   'docs/evidence/phase-06.md',
   'docs/evidence/phase-07.md',
   'docs/evidence/phase-08.md',
+  'docs/evidence/phase-09.md',
   'docs/walkthrough.md',
   'eslint.config.js',
   'migrations/001_foundation.sql',
@@ -77,6 +93,7 @@ const ALLOWLIST = [
   'scripts/moderation-seven.mjs',
   'scripts/moderation-smoke.mjs',
   'scripts/phase07-ai-smoke.mjs',
+  'scripts/phase09-pwa-smoke.mjs',
   'scripts/review-zip.mjs',
   'scripts/smoke.mjs',
   'scripts/start.mjs',
@@ -135,7 +152,9 @@ const ALLOWLIST = [
   'tests/unit/chatAndModeration.test.ts',
   'tests/unit/commentaryAndAsk.test.ts',
   'tests/unit/cricket.test.ts',
+  'tests/unit/offlineScorecard.test.ts',
   'tests/unit/predictionsAndStore.test.ts',
+  'tests/unit/pwa.test.ts',
   'tests/unit/realtimeAndStore.test.ts',
   'tsconfig.json',
   'tsconfig.server.json',
@@ -256,6 +275,9 @@ function scanFiles(files) {
     const fullPath = path.join(rootDir, relPath);
     if (!existsSync(fullPath)) {
       throw new Error(`Allowlisted file missing: ${relPath}`);
+    }
+    if (relPath.toLowerCase().endsWith('.png')) {
+      continue;
     }
     const content = readFileSync(fullPath, 'utf8');
     if (relPath === '.env.example') {

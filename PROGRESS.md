@@ -12,7 +12,7 @@
 | 06 Moderated chat | Reviewed (local) + live Groq verified | Corrected Phase 06 review passed `77/77` + build/lint/typecheck/smoke/5 migrations; local live Groq `test:ai-smoke` (`0`) & `moderation-seven.mjs --live` (`7/7`, `0`); browser screenshots & deployed test pending; see `docs/evidence/phase-06.md` |
 | 07 Commentary and Ask | Reviewed locally (patch merged) + live smoke `6/6` | `phase-07-review.patch` code hunks merged; `64` unit/contract + `32` real PG `17.12` tests (`96/96`), live Groq `phase07-ai-smoke.mjs --live` (`6/6`), `0/13` continuous dev DB sample (`GROQ_API_KEY=''` during probes); see `docs/evidence/phase-07.md` |
 | 08 Production verification | Independently reviewed locally (98/98); public deploy pending | `66` unit/contract + `32` real PG `17.12` tests (`98/98`), `db:migrate` × 2 (`applied=0 skipped=6`), `smoke`, `50×30` WS (`1500/1500`, reviewer `max=23ms` / local `max=59ms`), two-session Chromium `360`/`1366` (simulated AI) passed; public deploy & sustained AI coverage pending; see `docs/evidence/phase-08.md` |
-| 09 Optional bonus and release | Planned | None |
+| 09 Optional bonus and release | Phase 09.2 locally verified (awaiting review & deploy) | `96` unit/contract + `32` real PG `17.12` tests (`128/128`), `smoke`, `test:pwa` × 2 consecutive (`navigations=1`, `132+` ball replay, 0 overflow), `50×30` WS (`1500/1500`), `Krikbuzz-Live-Phase09.2.zip`; public Railway verification pending; see `docs/evidence/phase-09.md` |
 
 ## Open questions and risks
 
@@ -329,3 +329,30 @@ Date, phase, environment, commit or uncommitted diff, changed paths, decisions, 
 ## 22 December 2026 | AI reliability
 
 Public REST and WebSocket checks passed after migration startup was fixed. Railway reported three upstream 429 errors for Ask on 21 December. A subsequent answer matched stored bat runs. The local shortcut and commentary pacing changes passed 98 tests. Pending deployment and public retesting of shortcuts, free-form questions and sustained commentary coverage. See docs/evidence/phase-08.md.
+
+### 2026-12-22 · Phase 09 · Offline PWA & Timestamped Scorecard · Status: locally verified (awaiting review & deploy)
+
+- **Environment:** Windows NT `10.0.26300.0` (PowerShell `5.1`), Node `v24.14.0`, npm `11.9.0`, isolated disposable `postgres:17-alpine` (`PostgreSQL 17.12` on `127.0.0.1:5433`), Chrome via `playwright-core@1.66.1`.
+- **Branch / diff state:** `feature/offline-pwa` (base `a8a08fb`). No commit, push, merge, or deploy.
+- **Dependencies added (devOnly):** `vite-plugin-pwa@2.0.0`, `fake-indexeddb@6.2.9`, `playwright-core@1.66.1`.
+- **Changed / added paths:** `client/public/manifest.webmanifest`, `client/public/icons/{icon-192,icon-512,maskable-512,apple-touch-icon}.png`, `client/index.html`, `vite.config.ts`, `server/app.ts`, `tsconfig.tests.json`, `package.json`, `package-lock.json`, `client/src/App.{tsx,module.css}`, `client/src/features/pwa/{registerPwa.ts,useInstallPrompt.ts,InstallAppButton.tsx,UpdateAvailable.tsx,Pwa.module.css}`, `client/src/features/offline/{offlineTypes.ts,scorecardStorage.ts,OfflineBanner.tsx,OfflineBanner.module.css}`, `client/src/features/match/{matchStore.ts,useMatchFeed.ts,MatchCentre.tsx}`, `client/src/features/auth/AuthPanel.tsx`, `client/src/features/ask/AskPanel.tsx`, `client/src/features/predictions/PredictionsPanel.tsx`, `client/src/features/chat/ChatPanel.tsx`, `tests/unit/{offlineScorecard,pwa}.test.ts`, `scripts/{phase09-pwa-smoke,review-zip}.mjs`, `README.md`, `PROJECT_CONTEXT.md`, `PROGRESS.md`, `docs/PHASE_09.md`, `docs/evidence/phase-09.md`.
+- **Verification:** `typecheck` (`0`), `lint` (`0`), `npm test -- --run` (`0`, `10` files / `82` tests), `db:migrate` × 2 (`0`), `test:integration` (`0`, `8` files / `32` tests), `build` (`0`), `smoke` (`0`), `test:pwa` (`0`, Scenarios A–F + `360`/`390`/`768`/`1366` overflow checks), `test:ws-load -- --clients 50 --balls 30` (`0`, `1500/1500`, `min=6 avg=16 p50=15 p95=28 p99=32 max=33 ms`, `GEN_GAP_MS 2489..2509`, `10` reconnects clean, `5s` AI delay isolation `50/50`), `review:zip` (`Krikbuzz-Live-Phase09.zip`).
+- **Pending:** Deploying `feature/offline-pwa` to Railway and verifying HTTPS PWA installability, offline reload, and live recovery in production.
+
+### 2026-12-22 · Phase 09.1 · Offline PWA Reliability Corrections · Status: locally verified (awaiting review & deploy)
+
+- **Reproduced issues fixed:**
+  1. **Long-disconnection replay gap (>120 balls):** Removed `MAX_RETAINED_BALLS` cap from `canAttemptReplay`, fixed synchronous `stateRef.current` update in `commitState` (`useMatchFeed.ts`) so rapid multi-ball replay bursts do not read stale React batched state and trigger false gap reconnects, added `O(1)` contiguous append in `matchStore.ts`, switched sync watchdog to progress-aware inactivity (`SYNC_STALL_MS = 8000`), and added truthful `resyncedNotice` when replay is genuinely impossible.
+  2. **First-visit SW reload (`registerPwa.ts`):** Restricted `controllerchange` reload strictly to `userAcceptedUpdate === true` (`applyUpdate()`), preventing initial `clients.claim()` activation from triggering a second page navigation on first visit.
+  3. **Snapshot persistence hardening (`scorecardStorage.ts`, `useMatchFeed.ts`):** Extracted `createScorecardPersistenceQueue` so cancelled renders or failed writes never suppress future saves and `authoritativeReplace` survives transient errors.
+- **Added tests:** `tests/unit/offlineScorecard.test.ts` (+4 tests: 121-ball replay + bounded UI/IDB, 250-ball replay across innings + live deliveries, cancelled/superseded queue writes, failed persistence retry), `tests/unit/pwa.test.ts` (+1 test: 0 reload on first `clients.claim()` vs 1 reload on accepted update), `scripts/phase09-pwa-smoke.mjs` (1-navigation check on first visit + 130+ ball isolated DB advance & exact sequence/wicket/single-socket replay verification).
+- **Archive:** `Krikbuzz-Live-Phase09.1.zip`. See `docs/PHASE_09.md` and `docs/evidence/phase-09.md`.
+
+### 2026-12-22 · Phase 09.2 · Final Offline Storage Reliability Fix · Status: locally verified (awaiting review & deploy)
+
+- **Fixes applied:**
+  1. **Failed write stale misclassification (`scorecardStorage.ts`):** Separated `latestPersistedByMatch` from `latestSubmittedByMatch` with generation-guarded rollback on failure so retrying an identical snapshot after a failed IDB open/write succeeds cleanly while newer concurrent writes still supersede older ones.
+  2. **Bounded retry backoff (`createScorecardPersistenceQueue`):** Replaced immediate `0ms` retry loops with `[500, 1000, 2000]` ms exponential backoff (max 3 retries), single `500ms` confirmation halt for persistent `'unavailable'`/`'denied'` storage, non-bypassable active backoff timers, and counter reset upon success.
+  3. **Browser smoke transition determinism (`scripts/phase09-pwa-smoke.mjs`):** Set offline and wait for `Saved offline` + IDB flush before capturing `beforeOfflineSnapshot`.
+- **Added tests:** 9 fake-indexeddb + Vitest fake-timer regression tests in `tests/unit/offlineScorecard.test.ts` (`96` unit/contract tests total); ran `npm run test:pwa` twice consecutively.
+- **Archive:** `Krikbuzz-Live-Phase09.2.zip`. See `docs/PHASE_09.md` and `docs/evidence/phase-09.md`.
